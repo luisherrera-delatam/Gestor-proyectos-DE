@@ -1206,7 +1206,65 @@ export function buildDocumentXml(templateXml: string, r: PortfolioReport, opts: 
     );
   }
 
+  paginateContents(els);
+
   return templateXml.slice(0, bodyStart) + els.join("") + templateXml.slice(bodyEnd);
+}
+
+/** Ancho útil de la página (twips): carta 12240 − márgenes 1080 + 1080. */
+const CONTENTS_TAB_POS = 10080;
+
+/**
+ * Pagina la sección "Contenido": cada entrada queda como enlace a su sección,
+ * con puntos guía y el número de página (campo PAGEREF a un marcador puesto
+ * en el título de la sección). Word calcula los números al abrir el archivo
+ * (settings.xml lleva updateFields) y LibreOffice al dibujarlo.
+ */
+export function paginateContents(els: string[]): number {
+  const tocAt = els.findIndex((e) => plainText(e).trim() === "Contenido");
+  if (tocAt < 0) return 0;
+
+  // Títulos de sección (Heading1 "N. TÍTULO") → marcador por número.
+  const anchors = new Map<string, string>();
+  els.forEach((e, i) => {
+    if (i <= tocAt || !e.includes('w:val="Heading1"')) return;
+    const num = plainText(e).trim().match(/^(\d+)\.\s/)?.[1];
+    if (!num || anchors.has(num)) return;
+    const name = `_TocDX${num}`;
+    anchors.set(num, name);
+    const id = 8000 + Number(num);
+    els[i] = e.replace(
+      /(<w:p(?:\s[^>]*)?>(?:<w:pPr>[\s\S]*?<\/w:pPr>)?)([\s\S]*)(<\/w:p>)$/,
+      `$1<w:bookmarkStart w:id="${id}" w:name="${name}"/>$2<w:bookmarkEnd w:id="${id}"/>$3`
+    );
+  });
+
+  let done = 0;
+  for (let i = tocAt + 1; i < els.length; i++) {
+    const e = els[i];
+    const text = plainText(e).trim();
+    const num = text.match(/^(\d+)\.\s/)?.[1];
+    if (!num || !e.startsWith("<w:p")) break; // fin de la lista
+    const anchor = anchors.get(num);
+    if (!anchor) continue;
+    const rPr = e.match(/<w:rPr>[\s\S]*?<\/w:rPr>/)?.[0] ?? "";
+    const pPrInner = e.match(/<w:pPr>([\s\S]*?)<\/w:pPr>/)?.[1] ?? "";
+    const tabs = `<w:tabs><w:tab w:val="right" w:leader="dot" w:pos="${CONTENTS_TAB_POS}"/></w:tabs>`;
+    const pPr = `<w:pPr>${tabs}${pPrInner.replace(/<w:tabs>[\s\S]*?<\/w:tabs>/, "")}</w:pPr>`;
+    const run = (inner: string) => `<w:r>${rPr}${inner}</w:r>`;
+    els[i] =
+      `<w:p>${pPr}<w:hyperlink w:anchor="${anchor}" w:history="1">` +
+      run(`<w:t xml:space="preserve">${escapeXml(text)}</w:t>`) +
+      run("<w:tab/>") +
+      run('<w:fldChar w:fldCharType="begin" w:dirty="true"/>') +
+      run(`<w:instrText xml:space="preserve"> PAGEREF ${anchor} \\h </w:instrText>`) +
+      run('<w:fldChar w:fldCharType="separate"/>') +
+      run('<w:t>#</w:t>') +
+      run('<w:fldChar w:fldCharType="end"/>') +
+      `</w:hyperlink></w:p>`;
+    done++;
+  }
+  return done;
 }
 
 const CHART_REL_ID = "rIdChartNoFinalizados";
@@ -1330,6 +1388,19 @@ export async function buildInformeEjecutivo(
       const xml = await zip.file(name)!.async("string");
       zip.file(name, patchHeader(xml, r, c));
     }
+  }
+
+  // Que Word actualice los campos (números de página del Contenido) al abrir.
+  const settingsPath = "word/settings.xml";
+  const settings = await zip.file(settingsPath)?.async("string");
+  if (settings && !settings.includes("<w:updateFields")) {
+    zip.file(
+      settingsPath,
+      // Orden del esquema: updateFields va antes de <w:compat>.
+      settings.includes("<w:compat>")
+        ? settings.replace("<w:compat>", '<w:updateFields w:val="true"/><w:compat>')
+        : settings.replace("</w:settings>", '<w:updateFields w:val="true"/></w:settings>')
+    );
   }
 
   const core = zip.file("docProps/core.xml");

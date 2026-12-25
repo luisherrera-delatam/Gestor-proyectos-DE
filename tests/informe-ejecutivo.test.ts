@@ -231,6 +231,21 @@ describe("buildInformeEjecutivo", () => {
     expect(ct).toContain('PartName="/word/charts/chart3.xml"');
   });
 
+  it("pagina el Contenido: enlaces, puntos guía y PAGEREF a marcadores en cada sección", async () => {
+    const { zip, doc } = await docText(await buildInformeEjecutivo(report));
+    for (let n = 1; n <= 11; n++) {
+      expect(doc).toContain(`w:name="_TocDX${n}"`);
+      expect(doc).toContain(`<w:hyperlink w:anchor="_TocDX${n}"`);
+      expect(doc).toContain(`PAGEREF _TocDX${n} \\h`);
+    }
+    expect(doc).toContain('w:leader="dot"');
+    // Los marcadores van en los títulos de sección, no en la lista del Contenido.
+    const h1 = doc.match(/<w:p>(?:(?!<\/w:p>)[\s\S])*?w:name="_TocDX1"(?:(?!<\/w:p>)[\s\S])*?<\/w:p>/)![0];
+    expect(h1).toContain("1. RESUMEN EJECUTIVO");
+    const settings = await zip.file("word/settings.xml")!.async("string");
+    expect(settings).toContain('<w:updateFields w:val="true"/><w:compat>');
+  });
+
   it("con un rango de meses, el periodo y los textos abarcan todo el rango", async () => {
     const ranged = buildPortfolioReport("DEL DES 2026", PROJECTS, { now: NOW, month: "2026-09", monthTo: "2026-10" });
     const buf = await buildInformeEjecutivo(ranged, { elaboro: "Javier Ortega" });
