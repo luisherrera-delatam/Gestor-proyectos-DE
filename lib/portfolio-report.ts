@@ -294,6 +294,20 @@ export function periodLabel(from: string, to: string = from): string {
   return `${monthLabel(from)}–${monthLabel(to)}`;
 }
 
+/**
+ * Periodo inmediatamente anterior y de la misma duración: oct–dic → jul–sep;
+ * noviembre → octubre.
+ */
+export function previousPeriod(from: string, to: string = from): { from: string; to: string } {
+  const n = Math.max(1, monthsInRange(from, to));
+  const shift = (m: string, k: number) => {
+    const [y, mm] = m.split("-").map(Number);
+    const d = new Date(Date.UTC(y, mm - 1 - k, 1));
+    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+  };
+  return { from: shift(from, n), to: shift(from, 1) };
+}
+
 /** "mes" o "periodo", para los textos del informe. */
 export function periodWord(r: Pick<PortfolioReport, "months">): "mes" | "periodo" {
   return r.months > 1 ? "periodo" : "mes";

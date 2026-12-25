@@ -327,6 +327,49 @@ export function statusCell(p: Pick<ReportProject, "status">): string {
   return statusStyle(p.status).label;
 }
 
+/** Anchos (twips) de la tabla de finalizados: País sin cortar palabras (total 10080). */
+const FINISHED_TABLE_WIDTHS = [1450, 3030, 1600, 1450, 1150, 1400];
+/** Anchos de la tabla de indicadores con "Periodo anterior" (total 10080). */
+const INDICATOR_TABLE_WIDTHS = [2250, 900, 1350, 1500, 1050, 3030];
+/** Anchos de la tabla de riesgos con "Responsable" (total 10080). */
+const FINDINGS_TABLE_WIDTHS = [600, 4430, 1050, 2000, 2000];
+
+/** Color del estado de un indicador. */
+function stateStyle(state: string): CellStyle | null {
+  if (state === "Cumple") return { fill: "E3F4EA", color: "1B7F3B", bold: true };
+  if (state === "En riesgo") return { fill: "FFF4D6", color: "9A6700", bold: true };
+  if (state === "No cumple") return { fill: "FDE7E7", color: "B42318", bold: true };
+  return null;
+}
+
+/** Cambia los anchos de columna de una tabla (rejilla y celdas). */
+export function setColumnWidths(tbl: string, widths: number[]): string {
+  const grid = `<w:tblGrid>${widths.map((w) => `<w:gridCol w:w="${w}"/>`).join("")}</w:tblGrid>`;
+  return tbl
+    .replace(/<w:tblGrid>[\s\S]*?<\/w:tblGrid>/, grid)
+    .replace(/<w:tr[\s>][\s\S]*?<\/w:tr>/g, (row) => {
+      let i = 0;
+      return row.replace(/<w:tcW\b[^>]*\/>/g, (tcw) =>
+        i < widths.length ? `<w:tcW w:type="dxa" w:w="${widths[i++]}"/>` : tcw
+      );
+    });
+}
+
+/** Párrafo con varios tramos de texto (negrita / color) sobre un párrafo de la plantilla. */
+function richParagraph(tpl: string, parts: { text: string; bold?: boolean; color?: string }[]): string {
+  const pPr = tpl.match(/<w:pPr>[\s\S]*?<\/w:pPr>/)?.[0] ?? "";
+  const base = tpl.match(/<w:rPr>([\s\S]*?)<\/w:rPr>/)?.[1] ?? "";
+  const runs = parts
+    .map(({ text, bold, color }) => {
+      let rp = base.replace(/<w:b\b[^>]*\/>|<w:bCs\b[^>]*\/>/g, "");
+      if (bold) rp = rp.replace(/(<w:rFonts\b[^>]*\/>)/, "$1<w:b/><w:bCs/>");
+      if (color) rp = rp.replace(/<w:color\b[^>]*\/>/, `<w:color w:val="${color}"/>`);
+      return `<w:r><w:rPr>${rp}</w:rPr><w:t xml:space="preserve">${escapeXml(text)}</w:t></w:r>`;
+    })
+    .join("");
+  return `<w:p>${pPr}${runs}</w:p>`;
+}
+
 /** Anchos (twips) de la Tabla 1 con la columna "Descartados" (total 10080). */
 const COUNTRY_TABLE_WIDTHS = [2330, 1000, 1450, 1450, 1150, 1400, 1300];
 
@@ -369,6 +412,24 @@ export interface InformeOptions {
   elaboro?: string | null;
   /** Sección del gestor desde la que se generó (para el anexo B). */
   section?: string | null;
+  /** Informe del periodo anterior (misma duración) para comparar indicadores. */
+  previous?: PortfolioReport | null;
+  /** Código del documento (por defecto PMO-IMP-AAAA o PMO-DS-AAAA). */
+  code?: string | null;
+}
+
+/** Meta institucional de cumplimiento de cierres (porcentaje). */
+export const GOAL_PCT = 80;
+
+/**
+ * Código del documento: PMO-IMP-AAAA para implementaciones y PMO-DS-AAAA para
+ * desarrollo (año del mes final del periodo).
+ */
+export function documentCode(r: PortfolioReport, opts: InformeOptions = {}): string {
+  if (opts.code?.trim()) return opts.code.trim();
+  const year = (r.monthTo || r.month).slice(0, 4);
+  const hint = `${opts.section ?? ""} ${r.portfolioName}`.toUpperCase();
+  return /IMP/.test(hint) ? `PMO-IMP-${year}` : `PMO-DS-${year}`;
 }
 
 /**
@@ -412,7 +473,6 @@ export const TEMPLATE_MAP = {
   changes: [83, "Descripción del cambio"],
 } as const;
 
-const CONCLUSION_RANGE: [number, number] = [67, 71];
 
 interface Ctx {
   r: PortfolioReport;
@@ -438,9 +498,21 @@ interface Ctx {
   late: ReportProject[];
   onTime: ReportProject[];
   upcoming: ReportProject[];
+  /** Código del documento (PMO-IMP-2026 / PMO-DS-2026). */
+  code: string;
+  /** Contexto del periodo anterior, si se pudo calcular. */
+  prev: Ctx | null;
+  /** Nombre corto del periodo anterior ("octubre", "julio–septiembre"). */
+  prevMes: string;
 }
 
 function context(r: PortfolioReport, opts: InformeOptions): Ctx {
+  const base = baseContext(r, opts);
+  const prev = opts.previous ? baseContext(opts.previous, { ...opts, previous: null }) : null;
+  return { ...base, prev, prevMes: prev?.mes ?? "" };
+}
+
+function baseContext(r: PortfolioReport, opts: InformeOptions): Ctx {
   const [year, month] = r.month.split("-");
   const [yearTo, monthTo] = (r.monthTo || r.month).split("-");
   // Un mes: "octubre". Rango del mismo año: "octubre–diciembre". Rango entre
@@ -491,14 +563,73 @@ function context(r: PortfolioReport, opts: InformeOptions): Ctx {
     late: r.finished.filter((p) => p.onTime === false),
     onTime: r.finished.filter((p) => p.onTime === true),
     upcoming: open.filter((p) => p.daysLeft != null && p.daysLeft <= 14),
+    code: documentCode(r, opts),
+    prev: null,
+    prevMes: "",
   };
 }
 
-function range(values: number[]): string {
-  const min = Math.min(...values);
-  const max = Math.max(...values);
-  return min === max ? `${min}` : `${min} y ${max}`;
+// ── Lectura ejecutiva: meta, tendencia y semáforo ────────────────────────────
+
+/** % entero, o null sin base. */
+function pctNum(a: number, b: number): number | null {
+  return b > 0 ? Math.round((a / b) * 100) : null;
 }
+
+/** % de cierres en fecha del periodo (sobre cierres con fecha comprometida). */
+function onTimePct(c: Ctx): number | null {
+  return pctNum(c.onTime.length, c.onTime.length + c.late.length);
+}
+
+function goalState(v: number | null): string {
+  if (v == null) return "—";
+  return v >= GOAL_PCT ? "Cumple" : v >= 50 ? "En riesgo" : "No cumple";
+}
+
+/** "▲ +10 pts" / "▼ −5" / "= sin cambio" (cur y prev en la misma unidad). */
+function trend(cur: number | null, prev: number | null, unit = ""): string {
+  if (cur == null || prev == null) return "";
+  const d = cur - prev;
+  if (d === 0) return "= sin cambio";
+  return `${d > 0 ? "▲ +" : "▼ −"}${Math.abs(d)}${unit}`;
+}
+
+/** Celda "Periodo anterior": valor previo y tendencia. */
+function prevCell(c: Ctx, cur: number | null, prev: number | null, fmt: (v: number) => string, unit = ""): string {
+  if (!c.prev) return "Sin dato";
+  if (prev == null) return "Sin dato";
+  const t = trend(cur, prev, unit);
+  return t ? `${fmt(prev)} (${t})` : fmt(prev);
+}
+
+export type HealthLevel = "VERDE" | "AMARILLO" | "ROJO";
+
+/**
+ * Semáforo general del portafolio:
+ *   ROJO: algún indicador con meta por debajo del 50% o más del 30% de los
+ *         abiertos vencidos.
+ *   VERDE: indicadores con meta en o sobre el 80%, máximo 10% de abiertos
+ *          vencidos y ningún proyecto en rojo.
+ *   AMARILLO: el resto.
+ */
+export function portfolioHealth(c: Ctx): { level: HealthLevel; color: string; reasons: string[] } {
+  const closure = c.r.monthClosure.pct;
+  const onTime = onTimePct(c);
+  const open = c.r.pending.length;
+  const overdueShare = open ? c.overdue.length / open : 0;
+  const metas = [closure, onTime].filter((v): v is number => v != null);
+  const reasons: string[] = [];
+  if (closure != null) reasons.push(`cierre de programados ${closure}% (meta ${GOAL_PCT}%)`);
+  if (onTime != null) reasons.push(`cierres en fecha ${onTime}%`);
+  if (c.overdue.length) reasons.push(`${c.overdue.length} de ${open} abiertos vencidos`);
+  if (c.red.length) reasons.push(`${c.red.length} en rojo`);
+  let level: HealthLevel = "AMARILLO";
+  if (metas.some((v) => v < 50) || overdueShare > 0.3) level = "ROJO";
+  else if (metas.every((v) => v >= GOAL_PCT) && overdueShare <= 0.1 && c.red.length === 0) level = "VERDE";
+  const color = level === "VERDE" ? "1B7F3B" : level === "ROJO" ? "B42318" : "B7791F";
+  return { level, color, reasons };
+}
+
 
 function rangeA(values: number[]): string {
   const min = Math.min(...values);
@@ -506,70 +637,54 @@ function rangeA(values: number[]): string {
   return min === max ? `${min}` : `${min} a ${max}`;
 }
 
-function countBreakdown(ps: ReportProject[]): string {
-  const m = new Map<string, number>();
-  for (const p of ps) m.set(p.country, (m.get(p.country) ?? 0) + 1);
-  return Array.from(m.entries())
-    .sort((a, b) => a[0].localeCompare(b[0], "es"))
-    .map(([c, n]) => `${c} ${n}`)
-    .join(", ");
-}
 
 function codes(ps: ReportProject[]): string {
   return joinEs(ps.map((p) => projectCode(p.name)));
 }
 
-function summaryText(c: Ctx): string {
+/** Mensaje principal del resumen ejecutivo (después del semáforo). */
+function headlineText(c: Ctx): string {
   const s = c.r.summary;
-  const countries = c.r.byCountry.length;
+  const mc = c.r.monthClosure;
   const parts: string[] = [];
+  const pm = c.prev?.r.monthClosure.pct ?? null;
+  if (mc.planned) {
+    parts.push(
+      `En ${c.mes} se cerraron ${mc.plannedClosed} de ${mc.planned} ${plural(mc.planned, "proyecto programado", "proyectos programados")} (${mc.pct}%; meta ${GOAL_PCT}%)` +
+        (c.prev && pm != null ? `, frente a ${pm}% en ${c.prevMes}.` : ".")
+    );
+  } else {
+    parts.push(`En ${c.mes} no había proyectos programados para cerrar.`);
+  }
+  const pf = c.prev ? c.prev.r.summary.finished : null;
+  const ot = onTimePct(c);
   parts.push(
-    `Este informe presenta el estado del portafolio ${c.r.portfolioName} (${s.total} ${plural(s.total, "proyecto", "proyectos")} en ${countries} ${plural(countries, "país o región", "países o regiones")}) con corte al ${c.cut}, con énfasis en los proyectos finalizados en ${c.mes} y los que siguen abiertos, ordenados por país.`
+    `Se ${plural(s.finished, "finalizó 1 proyecto", `finalizaron ${s.finished} proyectos`)}` +
+      (pf != null ? ` (${pf} en ${c.prevMes})` : "") +
+      (ot != null ? `; ${ot}% de los cierres fue en fecha.` : ".")
   );
-  parts.push(
-    s.finished > 0
-      ? `En ${c.mes} se ${plural(s.finished, "finalizó 1 proyecto", `finalizaron ${s.finished} proyectos`)} (${countBreakdown(c.r.finished)}) y ${s.finishedTotal} de los ${s.total} proyectos del portafolio están finalizados.`
-      : `En ${c.mes} no se finalizaron proyectos; ${s.finishedTotal} de los ${s.total} proyectos del portafolio están finalizados.`
-  );
-  let open = `${plural(s.pending, "Queda 1 abierto", `Quedan ${s.pending} abiertos`)}`;
-  if (s.pending === 0) open = "No quedan proyectos abiertos";
-  else if (c.overdue.length > 0) {
-    open += `: ${c.overdue.length} ya ${plural(c.overdue.length, "superó", "superaron")} su fecha de entrega (${c.overdue.length === 1 ? `${c.overdue[0].daysLate} días` : `entre ${range(c.overdue.map((p) => p.daysLate ?? 0))} días`})`;
-  } else open += ", ninguno vencido";
-  if (c.red.length > 0) {
-    const first = c.red[0];
-    open += ` y ${c.red.length} ${plural(c.red.length, "está", "están")} en estatus rojo (${
-      c.red.length === 1
-        ? `${projectCode(first.name)}, ${projectTitle(first.name)}${first.dueOn ? "" : ", sin fecha"}`
-        : codes(c.red)
-    })`;
+  let open = s.pending === 0 ? "No quedan proyectos abiertos" : `Quedan ${s.pending} abiertos`;
+  if (s.pending) {
+    const bits: string[] = [];
+    bits.push(c.overdue.length ? `${c.overdue.length} ${plural(c.overdue.length, "vencido", "vencidos")}` : "ninguno vencido");
+    if (c.red.length) bits.push(`${c.red.length} en rojo`);
+    open += `: ${joinEs(bits)}`;
   }
   parts.push(`${open}.`);
-  if (c.r.discarded.length) {
-    const d = c.r.discarded.length;
-    parts.push(
-      `En ${c.mes} se ${plural(d, "descartó 1 proyecto", `descartaron ${d} proyectos`)} (${codes(c.r.discarded)}), que no se cuenta${plural(d, "", "n")} como finalizado${plural(d, "", "s")} ni como pendiente${plural(d, "", "s")}.`
-    );
-  }
-  if (c.overdueGreen.length > 0 && c.overdueGreen.length === c.overdue.length) {
-    parts.push(
-      `El estatus reportado en Asana subestima el atraso porque ${plural(c.overdue.length, "el proyecto vencido sigue", `los ${c.overdue.length} proyectos vencidos siguen`)} en verde.`
-    );
-  } else if (c.overdueGreen.length > 0) {
-    parts.push(
-      `${c.overdueGreen.length} de los proyectos vencidos ${plural(c.overdueGreen.length, "sigue", "siguen")} en verde, por lo que el estatus de Asana subestima el atraso.`
-    );
-  }
-  if (c.overdue.length > 0 || c.red.length > 0) {
-    const who = [
-      c.overdue.length > 0 ? plural(c.overdue.length, "el proyecto vencido", "los proyectos vencidos") : "",
-      c.red.length > 0 ? plural(c.red.length, "el proyecto en rojo", "los proyectos en rojo") : "",
-    ].filter(Boolean);
-    parts.push(`Se solicita confirmar nuevas fechas y responsables para ${who.join(" y para ")}.`);
-  } else {
-    parts.push("No se requieren decisiones adicionales en este corte.");
+  if (s.discarded) {
+    parts.push(`${plural(s.discarded, "Se descartó 1 proyecto", `Se descartaron ${s.discarded} proyectos`)} en el ${c.periodo}.`);
   }
   return parts.join(" ");
+}
+
+/** Hasta 3 riesgos principales (los hallazgos de mayor impacto). */
+function topRisks(c: Ctx): string[] {
+  const rank: Record<string, number> = { Alto: 0, Medio: 1, Bajo: 2 };
+  return findingRows(c)
+    .map((f, i) => ({ text: f[1], impact: f[2], owner: f[3], i }))
+    .sort((a, b) => rank[a.impact] - rank[b.impact] || a.i - b.i)
+    .slice(0, 3)
+    .map((x) => `${x.text} Impacto ${x.impact.toLowerCase()}; responsable: ${x.owner}.`);
 }
 
 function introText(c: Ctx): string {
@@ -639,90 +754,94 @@ function openIntroText(c: Ctx): string {
 
 function indicatorRows(c: Ctx): string[][] {
   const s = c.r.summary;
-  const META = "Sin meta definida";
+  const META = "Sin meta";
+  const GOAL = `≥ ${GOAL_PCT}%`;
   const open = s.pending;
-  const n = s.finished;
+  const p = c.prev;
+  const pctFmt = (v: number) => `${v}%`;
+  const numFmt = (v: number) => String(v);
+  const mc = c.r.monthClosure;
+  const ot = onTimePct(c);
+  const otPrev = p ? onTimePct(p) : null;
+  const withDate = c.onTime.length + c.late.length;
   return [
     [
-      "Proyectos finalizados del portafolio",
-      META,
-      `${s.finishedTotal} de ${s.total} (${pct(s.finishedTotal, s.total)})`,
-      "—",
-      "Finalizados en cualquier fecha.",
+      `Cierre de proyectos programados en ${c.mes}`,
+      GOAL,
+      mc.planned ? `${mc.plannedClosed} de ${mc.planned} (${mc.pct}%)` : "Sin programados",
+      prevCell(c, mc.pct, p?.r.monthClosure.pct ?? null, pctFmt, " pts"),
+      goalState(mc.pct),
+      mc.planned
+        ? `Programados: entrega en ${c.mes}.${
+            mc.plannedNotClosed.length ? ` Sin cerrar: ${codes(mc.plannedNotClosed)}.` : ` Todos cerraron en el ${c.periodo}.`
+          }${mc.closedUnplanned ? ` Además cerraron ${mc.closedUnplanned} de otros meses.` : ""}`
+        : "",
     ],
     [
       `Cierres de ${c.mes} en fecha`,
-      META,
-      n ? `${c.onTime.length} de ${n} (${pct(c.onTime.length, n)})` : "Sin cierres",
-      n === 0 ? "—" : c.onTime.length / n >= 0.8 ? "Cumple" : "En riesgo",
+      GOAL,
+      withDate ? `${c.onTime.length} de ${withDate} (${ot}%)` : "Sin cierres con fecha",
+      prevCell(c, ot, otPrev, pctFmt, " pts"),
+      goalState(ot),
       c.late.length
-        ? `${c.late.length} ${plural(c.late.length, "cerró", "cerraron")} con ${rangeA(c.late.map((p) => p.daysLate ?? 0))} días de retraso.`
-        : n
+        ? `${c.late.length} ${plural(c.late.length, "cerró", "cerraron")} con ${rangeA(c.late.map((x) => x.daysLate ?? 0))} días de retraso.`
+        : withDate
           ? "Sin cierres con retraso."
           : "",
     ],
-    (() => {
-      const mc = c.r.monthClosure;
-      return [
-        `Cierre de proyectos programados en ${c.mes}`,
-        META,
-        mc.planned ? `${mc.plannedClosed} de ${mc.planned} (${mc.pct}%)` : "Sin programados",
-        mc.pct == null ? "—" : mc.pct >= 80 ? "Cumple" : mc.pct >= 50 ? "En riesgo" : "No cumple",
-        mc.planned
-          ? `Programados: entrega en ${c.mes}.${
-              mc.plannedNotClosed.length
-                ? ` Sin cerrar: ${codes(mc.plannedNotClosed)}.`
-                : ` Todos cerraron en el ${c.periodo}.`
-            }${mc.closedUnplanned ? ` Además cerraron ${mc.closedUnplanned} de otros meses.` : ""}`
-          : "",
-      ];
-    })(),
+    [
+      `Proyectos finalizados en ${c.mes}`,
+      META,
+      String(s.finished),
+      prevCell(c, s.finished, p ? p.r.summary.finished : null, numFmt),
+      "—",
+      `El portafolio lleva ${s.finishedTotal} de ${s.total} (${pct(s.finishedTotal, s.total)}) finalizados.`,
+    ],
     [
       "Proyectos abiertos vencidos",
       META,
       `${c.overdue.length} de ${open} (${pct(c.overdue.length, open)})`,
+      "No aplica",
       c.overdue.length ? "En riesgo" : "Cumple",
-      c.overdue.length ? `Atraso de ${rangeA(c.overdue.map((p) => p.daysLate ?? 0))} días.` : "",
-    ],
-    [
-      "Vencidos con estatus verde",
-      META,
-      c.overdue.length
-        ? `${c.overdueGreen.length} de ${c.overdue.length} (${pct(c.overdueGreen.length, c.overdue.length)})`
-        : "Sin vencidos",
-      c.overdue.length === 0 ? "—" : c.overdueGreen.length ? "En riesgo" : "Cumple",
-      c.overdueGreen.length ? "El estatus no refleja el atraso real." : "",
-    ],
-    [
-      "Abiertos sin fecha de entrega",
-      META,
-      `${c.noDue.length} de ${open} (${pct(c.noDue.length, open)})`,
-      c.noDue.length ? "En riesgo" : "Cumple",
-      c.noDue.length ? `${codes(c.noDue)}.` : "",
+      c.overdue.length ? `Atraso de ${rangeA(c.overdue.map((x) => x.daysLate ?? 0))} días.` : "",
     ],
     [
       "Proyectos en estatus rojo",
       META,
       `${c.red.length} de ${open} (${pct(c.red.length, open)})`,
+      "No aplica",
       c.red.length ? "No cumple" : "Cumple",
-      c.red.length
-        ? `${codes(c.red)}${c.red.length === 1 && c.red[0].statusDate ? `, sin actualización desde ${dm(c.red[0].statusDate)}` : ""}.`
+      c.red.length ? `${codes(c.red)}.` : "",
+    ],
+    [
+      "Abiertos sin fecha de entrega",
+      META,
+      `${c.noDue.length} de ${open} (${pct(c.noDue.length, open)})`,
+      "No aplica",
+      c.noDue.length ? "En riesgo" : "Cumple",
+      c.noDue.length ? `${codes(c.noDue)}.` : "",
+    ],
+    [
+      "Estatus sin actualizar (más de 30 días)",
+      META,
+      `${c.stale.length} de ${open} (${pct(c.stale.length, open)})`,
+      "No aplica",
+      c.stale.length ? "En riesgo" : "Cumple",
+      c.overdueGreen.length
+        ? `${c.overdueGreen.length} ${plural(c.overdueGreen.length, "vencido sigue", "vencidos siguen")} en verde.`
         : "",
     ],
   ];
 }
 
 function findingRows(c: Ctx): string[][] {
-  const out: [string, string, string][] = [];
+  // [hallazgo, impacto, responsable, evidencia]
+  const out: [string, string, string, string][] = [];
   const n = c.r.finished.length;
-  if (c.late.length) {
-    let t = `${c.late.length} de los ${n} cierres de ${c.mes} ${plural(c.late.length, "salió", "salieron")} con retraso (${rangeA(c.late.map((p) => p.daysLate ?? 0))} días).`;
-    const top = c.r.byCountry.reduce((a, b) => (b.finishedInMonth > a.finishedInMonth ? b : a));
-    if (n >= 3 && top.finishedInMonth * 2 >= n) {
-      t += ` ${top.country} concentra ${top.finishedInMonth} cierres.`;
-    }
-    out.push([t, "Medio", "Tabla 2"]);
-  }
+  const owners = (ps: ReportProject[]) => {
+    const o = Array.from(new Set(ps.map((p) => p.owner).filter(Boolean) as string[]));
+    return o.length && o.length <= 3 ? joinEs(o) : "Responsables de proyecto";
+  };
   if (c.overdue.length) {
     const worst = c.overdue.slice(0, 2);
     out.push([
@@ -730,22 +849,9 @@ function findingRows(c: Ctx): string[][] {
         worst.length === 1 ? "el mayor atraso es" : "los mayores atrasos son"
       } ${joinEs(worst.map((p) => `${projectCode(p.name)} (${p.daysLate} días)`))}.`,
       "Alto",
-      "Tabla 3",
+      owners(c.overdue),
+      "Anexo D",
     ]);
-  }
-  if (c.overdueGreen.length || c.stale.length) {
-    const bits: string[] = [];
-    if (c.overdueGreen.length) {
-      bits.push(
-        `${c.overdueGreen.length} ${plural(c.overdueGreen.length, "proyecto vencido sigue", "proyectos vencidos siguen")} en estatus verde`
-      );
-    }
-    if (c.stale.length) {
-      bits.push(
-        `${c.stale.length} ${plural(c.stale.length, "proyecto abierto no se actualiza", "proyectos abiertos no se actualizan")} hace más de 30 días`
-      );
-    }
-    out.push([`${cap(joinEs(bits))}: el estatus no refleja la realidad.`, "Alto", "Tablas 3 y 4"]);
   }
   for (const p of c.red) {
     out.push([
@@ -753,14 +859,56 @@ function findingRows(c: Ctx): string[][] {
         p.statusDate ? ` y sin actualización desde el ${dm(p.statusDate)}` : ""
       }.`,
       "Alto",
-      "Tabla 3",
+      p.owner ?? "Responsable del proyecto",
+      "Anexo D",
+    ]);
+  }
+  const mc = c.r.monthClosure;
+  if (mc.pct != null && mc.pct < GOAL_PCT) {
+    out.push([
+      `El cierre de proyectos programados (${mc.pct}%) está por debajo de la meta del ${GOAL_PCT}%: ${mc.plannedNotClosed.length} ${plural(mc.plannedNotClosed.length, "proyecto programado no cerró", "proyectos programados no cerraron")} en el ${c.periodo}.`,
+      mc.pct < 50 ? "Alto" : "Medio",
+      "PMO",
+      "Tabla 1",
+    ]);
+  }
+  if (c.late.length) {
+    let t = `${c.late.length} de los ${n} cierres de ${c.mes} ${plural(c.late.length, "salió", "salieron")} con retraso (${rangeA(c.late.map((p) => p.daysLate ?? 0))} días).`;
+    const top = c.r.byCountry.reduce((a, b) => (b.finishedInMonth > a.finishedInMonth ? b : a));
+    if (n >= 3 && top.finishedInMonth * 2 >= n) t += ` ${top.country} concentra ${top.finishedInMonth} cierres.`;
+    out.push([t, "Medio", owners(c.late), "Anexo C"]);
+  }
+  // Calidad de los datos de Asana: es un riesgo de gestión, no solo una nota.
+  if (c.overdueGreen.length || c.stale.length) {
+    const bits: string[] = [];
+    if (c.overdueGreen.length) {
+      bits.push(`${c.overdueGreen.length} ${plural(c.overdueGreen.length, "proyecto vencido sigue", "proyectos vencidos siguen")} en estatus verde`);
+    }
+    if (c.stale.length) {
+      bits.push(`${c.stale.length} ${plural(c.stale.length, "proyecto abierto no actualiza", "proyectos abiertos no actualizan")} su estatus hace más de 30 días`);
+    }
+    out.push([
+      `Calidad de la información: ${joinEs(bits)}; el estatus de Asana no refleja la situación real y la alerta temprana falla.`,
+      "Alto",
+      "Responsables de proyecto; seguimiento: PMO",
+      "Tabla 1, Anexo D",
     ]);
   }
   if (c.noDue.length) {
     out.push([
-      `${c.noDue.length} ${plural(c.noDue.length, "proyecto abierto no tiene", "proyectos abiertos no tienen")} fecha de entrega (${codes(c.noDue)}).`,
+      `${c.noDue.length} ${plural(c.noDue.length, "proyecto abierto no tiene", "proyectos abiertos no tienen")} fecha de entrega (${codes(c.noDue)}): no se puede medir su cumplimiento.`,
       "Medio",
-      "Tablas 3 y 4",
+      owners(c.noDue),
+      "Anexo D",
+    ]);
+  }
+  if (c.r.bulkClosures.length) {
+    const total = c.r.bulkClosures.reduce((a, b) => a + b.count, 0);
+    out.push([
+      `Calidad de la información: ${total} proyectos se cerraron en bloque (${joinEs(c.r.bulkClosures.map((b) => dmy(b.date)))}); su fecha de cierre puede no ser la de terminación real y distorsiona los indicadores del ${c.periodo}.`,
+      "Medio",
+      "PMO",
+      "Anexo A",
     ]);
   }
   if (c.r.discarded.length) {
@@ -769,22 +917,15 @@ function findingRows(c: Ctx): string[][] {
       `${plural(d, "Se descartó 1 proyecto", `Se descartaron ${d} proyectos`)} en ${c.mes} (${joinEs(
         c.r.discarded.map((p) => `${projectCode(p.name)}, ${p.country}`)
       )}); no se cuenta${plural(d, "", "n")} como finalizado${plural(d, "", "s")}.`,
-      "Medio",
-      "Tabla 1",
-    ]);
-  }
-  if (c.r.bulkClosures.length) {
-    const total = c.r.bulkClosures.reduce((a, b) => a + b.count, 0);
-    out.push([
-      `${total} proyectos se cerraron en bloque (${joinEs(c.r.bulkClosures.map((b) => dmy(b.date)))}), lo que sugiere depuración del portafolio; su fecha de cierre puede no ser la de terminación real.`,
       "Bajo",
-      "Sección 4",
+      "Propietario del portafolio",
+      "Anexo B",
     ]);
   }
   if (out.length === 0) {
-    out.push(["No se identificaron desviaciones relevantes en el periodo.", "Bajo", "Tablas 2 y 3"]);
+    out.push(["No se identificaron desviaciones relevantes en el periodo.", "Bajo", "PMO", "Tabla 1"]);
   }
-  return out.map((f, i) => [`H${i + 1}`, ...f]);
+  return out.map((f, i) => [`R${i + 1}`, ...f]);
 }
 
 function conclusionItems(c: Ctx): string[] {
@@ -943,13 +1084,13 @@ export function buildDocumentXml(templateXml: string, r: PortfolioReport, opts: 
   // Portada
   set("coverTitle", (e) => setTexts(e, [`Informe ejecutivo – Portafolio ${r.portfolioName}`]));
   set("coverSubtitle", (e) =>
-    setTexts(e, [`Proyectos finalizados y pendientes por país · ${c.mesAnio} (corte ${c.cut})`])
+    setTexts(e, [`Estado del portafolio, indicadores y riesgos · ${c.mesAnio} (corte ${c.cut})`])
   );
   set("coverTable", (e) =>
     editRows(e, {
       0: [null, "Ejecutivo"],
       1: [null, `Portafolio ${r.portfolioName} (Asana)`],
-      2: [null, r.portfolioOwner ? `${r.portfolioOwner}, propietario del portafolio` : "Propietario del portafolio"],
+      2: [null, "Dirección PMO y alta gerencia"],
       3: [null, `01/${m}/${y} al ${lastDay}/${m2}/${y2}`],
       4: [null, `${c.elaboro}, con el Gestor de proyectos Data Express`],
       5: [null, c.cut],
@@ -957,47 +1098,54 @@ export function buildDocumentXml(templateXml: string, r: PortfolioReport, opts: 
       7: [null, "Interna"],
     })
   );
-  set("reportNo", (e) => setTexts(e, [`Informe No.: INF-[ÁREA]-${c.year}-[NNN]`]));
+  set("reportNo", (e) => setTexts(e, [`Informe No.: ${c.code}-${m2}`]));
   const elaboroIsOwner = !!r.portfolioOwner && c.elaboro === r.portfolioOwner;
   set("signatures", (e) =>
     editRows(e, {
-      1: [null, c.elaboro, "Pendiente", "Pendiente"],
-      2: [null, elaboroIsOwner ? "Propietario del portafolio" : "Gestión de proyectos (PMO)", "Pendiente", "Pendiente"],
-      4: [null, c.cut, "Pendiente", "Pendiente"],
+      1: [null, c.elaboro, "", ""],
+      2: [null, elaboroIsOwner ? "Propietario del portafolio" : "Gestión de proyectos (PMO)", "PMO", "Director PMO"],
+      4: [null, c.cut, "", ""],
     })
   );
   set("distribution", (e) =>
-    regenTable(e, [[c.owner, `Propietario del portafolio ${r.portfolioName}`, "Archivo Word"]])
-  );
-
-  // 1. Resumen ejecutivo
-  set("summary", (e) => setTexts(e, [summaryText(c)]));
-  set("kpis", (e) =>
-    setTexts(e, [
-      String(s.total),
-      "Proyectos en el portafolio",
-      String(s.finished),
-      `Finalizados en ${c.mes}`,
-      String(s.pending),
-      `Abiertos al ${c.cut}`,
-      String(c.overdue.length),
-      "Abiertos vencidos",
+    regenTable(e, [
+      ["Director PMO", "Dirección PMO, Data Express Latinoamérica", "Archivo Word / PDF"],
+      ["Alta gerencia", "Data Express Latinoamérica", "Archivo Word / PDF"],
+      [c.owner, `Propietario del portafolio ${r.portfolioName}`, "Archivo Word"],
     ])
   );
 
-  // 2–4
+  // Resumen ejecutivo: mensaje principal, indicadores con meta y tendencia.
+  set("summary", (e) => setTexts(e, [headlineText(c)]));
+  const mc = r.monthClosure;
+  const ot = onTimePct(c);
+  const pf = c.prev ? c.prev.r.summary.finished : null;
+  set("kpis", (e) =>
+    setTexts(e, [
+      mc.pct == null ? "—" : `${mc.pct}%`,
+      `Cierre de programados (meta ${GOAL_PCT}%)`,
+      ot == null ? "—" : `${ot}%`,
+      `Cierres en fecha (meta ${GOAL_PCT}%)`,
+      String(s.finished),
+      pf == null ? `Finalizados en ${c.mes}` : `Finalizados (${trend(s.finished, pf) || "="} vs ${c.prevMes})`,
+      String(c.overdue.length),
+      `Abiertos vencidos de ${s.pending}`,
+    ])
+  );
+
+  // Anexo A: alcance y metodología.
   set("intro", (e) => setTexts(e, [introText(c)]));
   set("objective", (e) =>
     setTexts(e, [
       "Objetivo.",
-      ` Informar el avance del portafolio: proyectos finalizados en ${c.mesDe} y proyectos aún sin finalizar, ordenados por país.`,
+      ` Informar a la dirección el estado del portafolio en ${c.mesDe}: cumplimiento de cierres frente a la meta, proyectos finalizados y pendientes, riesgos y decisiones requeridas.`,
     ])
   );
   const subs = r.subportfolios || r.byCountry.length;
   set("scope", (e) =>
     setTexts(e, [
       "Alcance.",
-      ` Los ${s.total} proyectos de ${subs === 1 ? "el sub-portafolio" : `los ${subs} sub-portafolios`} de ${r.portfolioName} en Asana, con corte al ${c.cut}. El periodo reportado es ${c.mesDe}, según la fecha de cierre registrada en Asana.`,
+      ` Los ${s.total} proyectos de ${subs === 1 ? "el sub-portafolio" : `los ${subs} sub-portafolios`} de ${r.portfolioName} en Asana, con corte al ${c.cut}. El periodo reportado es ${c.mesDe}, según la fecha de cierre registrada en Asana${c.prev ? `; se compara con ${c.prevMes}` : ""}.`,
     ])
   );
   set("methodology", (e) =>
@@ -1018,13 +1166,12 @@ export function buildDocumentXml(templateXml: string, r: PortfolioReport, opts: 
   );
   set("limitations", (e) => setTexts(e, ["Limitaciones.", limitationsText(c)]));
 
-  // 5.1 Resumen por país
+  // Anexo B: proyectos por país.
   set("countryIntro", (e) =>
     setTexts(e, [`Distribución de los ${s.total} proyectos por país o región según su estado al ${c.cut}.`])
   );
   set("countryTable", (e) =>
     regenTable(
-      // Columna nueva "Descartados" al final.
       insertColumn(e, 6, COUNTRY_TABLE_WIDTHS),
       r.byCountry.map((x) => [
         x.country,
@@ -1036,15 +1183,7 @@ export function buildDocumentXml(templateXml: string, r: PortfolioReport, opts: 
         String(x.discarded),
       ]),
       {
-        header: [
-          null,
-          null,
-          `Finalizados en ${c.mes}`,
-          `Finalizados fuera de ${c.mes}`,
-          null,
-          null,
-          "Descartados",
-        ],
+        header: [null, null, `Finalizados en ${c.mes}`, `Finalizados fuera de ${c.mes}`, null, null, "Descartados"],
         total: [
           "Total",
           String(s.total),
@@ -1059,13 +1198,13 @@ export function buildDocumentXml(templateXml: string, r: PortfolioReport, opts: 
   );
   set("countrySource", (e) => setTexts(e, [sourceLine]));
 
-  // 5.2 Finalizados
-  set("finishedHeading", (e) => setTexts(e, [`5.2 Proyectos finalizados en ${c.mesAnio}`]));
+  // Anexo C: finalizados.
+  set("finishedHeading", (e) => setTexts(e, [`Anexo C. Proyectos finalizados en ${c.mesAnio}`]));
   set("finishedIntro", (e) => setTexts(e, [finishedIntroText(c)]));
-  set("finishedCaption", (e) => setTexts(e, ["Tabla 2.", ` Proyectos finalizados en ${c.mes}, por país`]));
+  set("finishedCaption", (e) => setTexts(e, ["Tabla 3.", ` Proyectos finalizados en ${c.mes}, por país`]));
   set("finishedTable", (e) =>
     regenTable(
-      e,
+      setColumnWidths(e, FINISHED_TABLE_WIDTHS),
       c.finishedByCountry.length
         ? c.finishedByCountry.map((p) => [
             p.country,
@@ -1075,18 +1214,17 @@ export function buildDocumentXml(templateXml: string, r: PortfolioReport, opts: 
             dmy(p.completedOn),
             deviation(p),
           ])
-        : [["—", `No se finalizaron proyectos en ${c.mesDe}.`, "", "", "", ""]]
+        : [["—", `No se finalizaron proyectos en ${c.mesDe}.`, "", "", "", ""]],
+      { header: [null, null, null, "Compromiso", null, null] }
     )
   );
   set("finishedSource", (e) => setTexts(e, [sourceLine]));
 
-  // 5.3 Abiertos
+  // Anexo D: abiertos.
   set("openIntro", (e) => setTexts(e, [openIntroText(c)]));
-  set("openCaption", (e) => setTexts(e, ["Tabla 3.", ` Proyectos abiertos al ${c.cut}, por país`]));
+  set("openCaption", (e) => setTexts(e, ["Tabla 4.", ` Proyectos abiertos al ${c.cut}, por país`]));
   set("openTable", (e) =>
     regenTable(
-      // Columnas nuevas: "Último estatus" después de "Estatus Asana" y
-      // "% Avance" después de "Entrega".
       insertColumn(insertColumn(e, 5, OPEN_TABLE_WIDTHS), 4, OPEN_TABLE_WIDTHS_PCT),
       c.openByCountry.length
         ? c.openByCountry.map((p) => [
@@ -1102,41 +1240,51 @@ export function buildDocumentXml(templateXml: string, r: PortfolioReport, opts: 
         : [["—", "No hay proyectos abiertos.", "", "", "", "", "", ""]],
       {
         header: [null, null, null, null, "Avance", "Estatus Asana", "Último estatus", null],
-        // La columna "Estatus Asana" lleva el color del estado del proyecto.
         styles: c.openByCountry.map((p) => [null, null, null, null, null, statusStyle(p.status), null, null]),
       }
     )
   );
   set("openSource", (e) =>
     setTexts(e, [
-      `${sourceLine} Estatus Asana: estado del proyecto con su color (verde = en curso, amarillo = en riesgo, rojo = fuera de curso, azul = en pausa). Último estatus: fecha en que se publicó el último reporte de estado en Asana. Avance: tareas completadas sobre el total del proyecto.`,
+      `${sourceLine} Estatus Asana: estado del proyecto con su color (verde = en curso, amarillo = en riesgo, rojo = fuera de curso, azul = en pausa). Último estatus: fecha del último reporte de estado. Avance: tareas completadas sobre el total.`,
     ])
   );
 
-  // 5.4 Indicadores
-  set("indicators", (e) => regenTable(e, indicatorRows(c)));
+  // Indicadores (Tabla 1): meta, resultado, periodo anterior y estado.
+  set("indicators", (e) =>
+    regenTable(insertColumn(e, 3, INDICATOR_TABLE_WIDTHS), indicatorRows(c), {
+      header: [null, null, null, c.prev ? `Anterior (${c.prevMes})` : "Periodo anterior", null, null],
+      styles: indicatorRows(c).map((row) => [null, null, null, null, stateStyle(row[4]), null]),
+    })
+  );
   set("indicatorsSource", (e) =>
     setTexts(e, [
-      `Fuente: cálculo propio con datos de Asana, corte al ${c.cut}. Asana no registra metas para estos indicadores.`,
+      `Fuente: cálculo propio con datos de Asana, corte al ${c.cut}. Meta institucional: ${GOAL_PCT}% de cumplimiento en cierres. Estado: Cumple (≥ ${GOAL_PCT}%), En riesgo (50–${GOAL_PCT - 1}%), No cumple (< 50%). Los indicadores de proyectos abiertos son una foto al corte y no tienen comparativo histórico.`,
     ])
   );
 
-  // 6–8
-  set("findings", (e) => regenTable(e, findingRows(c)));
+  set("findings", (e) =>
+    regenTable(insertColumn(e, 3, FINDINGS_TABLE_WIDTHS), findingRows(c), {
+      header: [null, "Riesgo / hallazgo", null, "Responsable", null],
+    })
+  );
   set("actions", (e) => regenTable(e, actionRows(c)));
   set("decision", (e) => setTexts(e, ["Decisión solicitada", decisionText(c)]));
 
-  // 9–11
   set("annexes", (e) =>
     regenTable(e, [
+      ["A", "Alcance, metodología y limitaciones de la información", "Este documento, Anexo A"],
+      ["B", "Proyectos por país y estado; participación de cada país", "Este documento, Anexo B"],
+      ["C", `Proyectos finalizados en ${c.mes}`, "Este documento, Anexo C"],
+      ["D", "Proyectos sin finalizar y gráfica por país", "Este documento, Anexo D"],
       [
-        "A",
+        "E",
         `Portafolio ${r.portfolioName} en Asana (${s.total} proyectos, ${subs} sub-portafolios por país)`,
         portfolioUrl,
       ],
       [
-        "B",
-        "Informe en Excel (hojas Resumen, Finalizados y Pendientes)",
+        "F",
+        "Informe en Excel (hojas Resumen, Finalizados, Pendientes y Descartados)",
         `Gestor de proyectos Data Express → ${opts.section || "Informe de portafolio"} → Descargar Excel`,
       ],
     ])
@@ -1144,67 +1292,156 @@ export function buildDocumentXml(templateXml: string, r: PortfolioReport, opts: 
   set("ref1", (e) => setTexts(e, [`Portafolio ${r.portfolioName}, Asana, consultado el ${c.cut}.`]));
   set("changes", (e) => editRows(e, { 1: ["00", c.cut, "Emisión inicial", c.elaboro] }));
 
-  // Conclusiones: se clona la primera viñeta y se quitan las de ejemplo.
-  const [cFrom, cTo] = CONCLUSION_RANGE;
-  const bulletTpl = els[cFrom];
-  const bullets = conclusionItems(c).map((t) => setTexts(bulletTpl, [t]));
-  els.splice(cFrom, cTo - cFrom + 1, ...bullets);
+  // ── Estructura ejecutiva: cuerpo corto (resumen, resultados, riesgos,
+  // conclusiones) y el detalle en anexos.
+  const T = [...els];
+  const H1 = (t: string) => setTexts(T[29], [t]);
+  const H2 = (t: string) => setTexts(T[45], [t]);
+  const P = (t: string) => setTexts(T[46], [t]);
+  const CAP = (n: string, t: string) => setTexts(T[M.openCaption[0]], [n, t]);
+  const SRC = (t: string) => setTexts(T[M.countrySource[0]], [t]);
+  const BUL = (t: string) => setTexts(T[67], [t]);
+  const GAP = T[33];
 
-  // Gráfica 1 (después de la fuente de la Tabla 3; va antes de las
-  // conclusiones, así que el splice de arriba no mueve este índice).
+  const health = portfolioHealth(c);
+  const semaforo = richParagraph(T[46], [
+    { text: "Estado general del portafolio: " , bold: true },
+    { text: `● ${health.level}`, bold: true, color: health.color },
+    { text: health.reasons.length ? ` — ${health.reasons.join("; ")}.` : "." },
+  ]);
+
+  const toc = ["Resumen ejecutivo", "Resultados del periodo", "Riesgos y hallazgos", "Conclusiones y recomendaciones", "Anexos", "Referencias", "Control de cambios"];
+  const tocEls = toc.map((t, i) => setTexts(T[17], [`${i + 1}. ${t}`]));
+
   const chartData = openByCountryChart(r);
-  if (chartData.length) {
-    const captionEl = setTexts(els[M.openCaption[0]], [
-      "Gráfica 3.",
-      ` Proyectos no finalizados por país al ${c.cut}`,
-    ]);
-    const chartEl = chartParagraph(CHART_REL_ID, {
-      widthIn: 6.2,
-      heightIn: chartHeightInches(chartData.length),
-      docPrId: 9001,
-      name: "Gráfica 3",
-      descr: `Proyectos no finalizados por país: ${chartData.map((d) => `${d.label} ${d.value}`).join(", ")}`,
-    });
-    const sourceEl = setTexts(els[M.openSource[0]], [
-      `${sourceLine} Proyectos abiertos (sin finalizar ni descartar), con y sin fecha de entrega.`,
-    ]);
-    els.splice(M.openSource[0] + 1, 0, captionEl, chartEl, sourceEl);
-  }
-
-  // Gráficas 1 y 2, después de la fuente de la Tabla 1 (por país). Se insertan
-  // al final porque van antes que todo lo anterior y moverían sus índices.
   const countries = countryTotalsChart(r);
-  if (countries.length) {
-    const caption = (n: string, t: string) => setTexts(els[M.openCaption[0]], [n, t]);
-    const barEl = chartParagraph(CHART_COUNTRY_BAR.relId, {
-      widthIn: 6.2,
-      heightIn: chartHeightInches(countries.length) + 0.45,
-      docPrId: 9002,
-      name: "Gráfica 1",
-      descr: `Proyectos por país: ${countries.map((d) => `${d.country} ${d.total}`).join(", ")}`,
-    });
-    const pieEl = chartParagraph(CHART_COUNTRY_PIE.relId, {
-      widthIn: 6.2,
-      heightIn: 3.3,
-      docPrId: 9003,
-      name: "Gráfica 2",
-      descr: `Participación por país: ${countries
-        .map((d) => `${d.country} ${pct(d.total, s.total)}`)
-        .join(", ")}`,
-    });
-    const src = setTexts(els[M.countrySource[0]], [
-      `${sourceLine} Todos los proyectos del portafolio: finalizados, abiertos y descartados.`,
-    ]);
-    els.splice(
-      M.countrySource[0] + 1,
-      0,
-      caption("Gráfica 1.", ` Proyectos por país y estado al ${c.cut}`),
-      barEl,
-      caption("Gráfica 2.", ` Participación de cada país en el portafolio (${s.total} ${plural(s.total, "proyecto", "proyectos")})`),
-      pieEl,
-      src
-    );
-  }
+  const barEl = countries.length
+    ? chartParagraph(CHART_COUNTRY_BAR.relId, {
+        widthIn: 6.2,
+        heightIn: chartHeightInches(countries.length) + 0.45,
+        docPrId: 9002,
+        name: "Gráfica 1",
+        descr: `Proyectos por país: ${countries.map((d) => `${d.country} ${d.total}`).join(", ")}`,
+      })
+    : null;
+  const pieEl = countries.length
+    ? chartParagraph(CHART_COUNTRY_PIE.relId, {
+        widthIn: 6.2,
+        heightIn: 3.3,
+        docPrId: 9003,
+        name: "Gráfica 2",
+        descr: `Participación por país: ${countries.map((d) => `${d.country} ${pct(d.total, s.total)}`).join(", ")}`,
+      })
+    : null;
+  const openChartEl = chartData.length
+    ? chartParagraph(CHART_REL_ID, {
+        widthIn: 6.2,
+        heightIn: chartHeightInches(chartData.length),
+        docPrId: 9001,
+        name: "Gráfica 3",
+        descr: `Proyectos no finalizados por país: ${chartData.map((d) => `${d.label} ${d.value}`).join(", ")}`,
+      })
+    : null;
+  const topCountries = countries.slice(0, 3);
+  const countryMsg = countries.length
+    ? `${joinEs(topCountries.map((x) => `${x.country} (${x.total})`))} ${plural(topCountries.length, "concentra", "concentran")} ${pct(
+        topCountries.reduce((a, b) => a + b.total, 0),
+        s.total
+      )} de los ${s.total} proyectos del portafolio. El detalle por país está en el Anexo B.`
+    : "El portafolio no tiene proyectos.";
+
+  const out: string[] = [
+    ...T.slice(0, 17), // portada, firmas, distribución y título "Contenido"
+    ...tocEls,
+    T[28], // salto de página
+
+    H1("1. RESUMEN EJECUTIVO"),
+    semaforo,
+    T[M.summary[0]],
+    T[31], // "Indicadores clave"
+    T[M.kpis[0]],
+    GAP,
+    H2("Principales riesgos"),
+    ...topRisks(c).map(BUL),
+    GAP,
+    T[M.decision[0]],
+    GAP,
+
+    H1("2. RESULTADOS DEL PERIODO"),
+    H2("2.1 Indicadores frente a la meta"),
+    setTexts(T[61], ["Tabla 1.", " Indicadores del portafolio"]),
+    T[M.indicators[0]],
+    T[M.indicatorsSource[0]],
+    H2("2.2 Proyectos por país"),
+    P(countryMsg),
+    ...(barEl
+      ? [
+          CAP("Gráfica 1.", ` Proyectos por país y estado al ${c.cut}`),
+          barEl,
+          SRC(`${sourceLine} Todos los proyectos del portafolio: finalizados, abiertos y descartados.`),
+        ]
+      : []),
+
+    H1("3. RIESGOS Y HALLAZGOS"),
+    P("Riesgos y hallazgos del periodo, de mayor a menor impacto, con el responsable de atenderlos."),
+    T[M.findings[0]],
+    GAP,
+
+    H1("4. CONCLUSIONES Y RECOMENDACIONES"),
+    ...conclusionItems(c).map(BUL),
+    H2("Plan de acción"),
+    T[M.actions[0]],
+    GAP,
+
+    T[28], // los anexos empiezan en página nueva
+    H1("5. ANEXOS"),
+    T[M.annexes[0]],
+    H2("Anexo A. Alcance, metodología y limitaciones"),
+    T[M.intro[0]],
+    T[M.objective[0]],
+    T[M.scope[0]],
+    T[39], // fuera de alcance
+    T[M.methodology[0]],
+    T[42],
+    T[M.limitations[0]],
+    H2("Anexo B. Proyectos por país"),
+    T[M.countryIntro[0]],
+    setTexts(T[47], ["Tabla 2.", " Proyectos por país y estado"]),
+    T[M.countryTable[0]],
+    T[M.countrySource[0]],
+    ...(pieEl
+      ? [
+          CAP("Gráfica 2.", ` Participación de cada país en el portafolio (${s.total} ${plural(s.total, "proyecto", "proyectos")})`),
+          pieEl,
+          SRC(sourceLine),
+        ]
+      : []),
+    T[M.finishedHeading[0]],
+    T[M.finishedIntro[0]],
+    T[M.finishedCaption[0]],
+    T[M.finishedTable[0]],
+    T[M.finishedSource[0]],
+    H2("Anexo D. Proyectos sin finalizar"),
+    T[M.openIntro[0]],
+    T[M.openCaption[0]],
+    T[M.openTable[0]],
+    T[M.openSource[0]],
+    ...(openChartEl
+      ? [
+          CAP("Gráfica 3.", ` Proyectos no finalizados por país al ${c.cut}`),
+          openChartEl,
+          SRC(`${sourceLine} Proyectos abiertos (sin finalizar ni descartar), con y sin fecha de entrega.`),
+        ]
+      : []),
+
+    setTexts(T[79], ["6. REFERENCIAS"]),
+    T[80],
+    T[81],
+    setTexts(T[82], ["7. CONTROL DE CAMBIOS"]),
+    T[83],
+    ...T.slice(84),
+  ];
+  els.splice(0, els.length, ...out);
 
   paginateContents(els);
 
@@ -1422,7 +1659,7 @@ function patchHeader(xml: string, r: PortfolioReport, c: Ctx): string {
     } else if (t.startsWith("Fecha de emisión:")) {
       t = `Fecha de emisión: ${c.cut}`;
     } else if (t.startsWith("Código:")) {
-      t = `Código: INF-[ÁREA]-${c.year}-[NNN]`;
+      t = `Código: ${c.code}`;
     } else {
       return all;
     }

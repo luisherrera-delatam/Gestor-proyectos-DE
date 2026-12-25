@@ -11,6 +11,7 @@ import {
   projectCountry,
   isValidMonth,
   periodProblem,
+  previousPeriod,
 } from "@/lib/portfolio-report";
 import { buildPortfolioReportExcel } from "@/lib/portfolio-report-excel";
 import { buildInformeEjecutivo, informeFilename } from "@/lib/informe-ejecutivo";
@@ -102,8 +103,17 @@ export async function POST(req: NextRequest) {
 
     if (body.format === "docx") {
       const me = await fetchCurrentUser(auth.token).catch(() => null);
+      // Periodo anterior de la misma duración, para comparar los indicadores.
+      const prev = previousPeriod(report.month, report.monthTo);
+      const previous = buildPortfolioReport(name, visible, {
+        month: prev.from,
+        monthTo: prev.to,
+        owner,
+        subportfolios,
+        gid: portfolioGid,
+      });
       const out = new Uint8Array(
-        await buildInformeEjecutivo(report, { elaboro: me?.name ?? null, section })
+        await buildInformeEjecutivo(report, { elaboro: me?.name ?? null, section, previous })
       );
       const res = new NextResponse(out, {
         status: 200,

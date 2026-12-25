@@ -2,13 +2,14 @@ import { describe, expect, it } from "vitest";
 import JSZip from "jszip";
 import {
   buildInformeEjecutivo,
+  documentCode,
   joinEs,
   plainText,
   projectCode,
   splitTopLevel,
   informeFilename,
 } from "@/lib/informe-ejecutivo";
-import { buildPortfolioReport, type PortfolioProject } from "@/lib/portfolio-report";
+import { buildPortfolioReport, previousPeriod, type PortfolioProject } from "@/lib/portfolio-report";
 
 const NOW = new Date("2026-11-06T00:00:00Z"); // 5 nov 2026 en CDMX
 
@@ -195,9 +196,10 @@ describe("buildInformeEjecutivo", () => {
     expect(labels).toContain("<c:v>Colombia</c:v>");
     expect(labels).toContain("<c:v>México</c:v>");
     expect(labels).toContain("<c:v>Perú</c:v>");
-    // La gráfica va después de la Tabla 3 y antes de 5.4 Indicadores.
-    expect(text.indexOf("Gráfica 3.")).toBeGreaterThan(text.indexOf("Tabla 3."));
-    expect(text.indexOf("Gráfica 3.")).toBeLessThan(text.indexOf("5.4 Indicadores"));
+    // La gráfica va en el Anexo D, después de la tabla de abiertos (Tabla 4).
+    expect(text.indexOf("Gráfica 3.")).toBeGreaterThan(text.indexOf("Tabla 4."));
+    expect(text.indexOf("Gráfica 3.")).toBeGreaterThan(text.indexOf("Anexo D. Proyectos sin finalizar"));
+    expect(text.indexOf("Gráfica 3.")).toBeLessThan(text.indexOf("6. REFERENCIAS"));
   });
 
   it("incluye las Gráficas 1 y 2: proyectos por país (barras) y participación (pastel)", async () => {
@@ -206,10 +208,11 @@ describe("buildInformeEjecutivo", () => {
     expect(text).toContain("Proyectos por país y estado");
     expect(text).toContain("Gráfica 2.");
     expect(text).toContain("Participación de cada país en el portafolio");
-    // Van justo después de la Tabla 1 y antes de 5.2 (finalizados).
-    expect(text.indexOf("Gráfica 1.")).toBeGreaterThan(text.indexOf("Tabla 1"));
-    expect(text.indexOf("Gráfica 2.")).toBeGreaterThan(text.indexOf("Gráfica 1."));
-    expect(text.indexOf("Gráfica 2.")).toBeLessThan(text.indexOf("5.2 Proyectos finalizados"));
+    // Barras en el cuerpo (2.2); pastel en el Anexo B, con la tabla por país.
+    expect(text.indexOf("Gráfica 1.")).toBeGreaterThan(text.indexOf("2.2 Proyectos por país"));
+    expect(text.indexOf("Gráfica 1.")).toBeLessThan(text.indexOf("3. RIESGOS Y HALLAZGOS"));
+    expect(text.indexOf("Gráfica 2.")).toBeGreaterThan(text.indexOf("Anexo B. Proyectos por país"));
+    expect(text.indexOf("Gráfica 2.")).toBeLessThan(text.indexOf("Anexo C. Proyectos finalizados"));
     expect(doc).toContain('r:id="rIdChartPaisBarras"');
     expect(doc).toContain('r:id="rIdChartPaisPastel"');
 
@@ -233,7 +236,8 @@ describe("buildInformeEjecutivo", () => {
 
   it("pagina el Contenido: enlaces, puntos guía y PAGEREF a marcadores en cada sección", async () => {
     const { zip, doc } = await docText(await buildInformeEjecutivo(report));
-    for (let n = 1; n <= 11; n++) {
+    expect(doc).not.toContain('w:name="_TocDX8"');
+    for (let n = 1; n <= 7; n++) {
       expect(doc).toContain(`w:name="_TocDX${n}"`);
       expect(doc).toContain(`<w:hyperlink w:anchor="_TocDX${n}"`);
       expect(doc).toContain(`PAGEREF _TocDX${n} \\h`);
@@ -254,6 +258,57 @@ describe("buildInformeEjecutivo", () => {
     // Número inicial estimado (no "#"): el Resumen ejecutivo va en la página 3.
     const first = doc.match(/PAGEREF _TocDX1 [\s\S]*?<w:t>(\d+)<\/w:t>/)!;
     expect(Number(first[1])).toBe(3);
+  });
+
+  it("formato para alta gerencia: código, firmas, semáforo, meta, comparación y riesgos", async () => {
+    const pp = previousPeriod(report.month, report.monthTo);
+    const previous = buildPortfolioReport("DEL DES 2026", PROJECTS, { now: NOW, month: pp.from, monthTo: pp.to });
+    const { text, header } = await docText(
+      await buildInformeEjecutivo(report, { elaboro: "Javier Ortega", section: "Informe de portafolio de desarrollo", previous })
+    );
+    // Código del documento y firmas.
+    expect(header).toContain("Código: PMO-DS-2026");
+    expect(text).toContain("Informe No.: PMO-DS-2026-10");
+    expect(text).not.toContain("[ÁREA]");
+    expect(text).not.toContain("PendientePendiente");
+    expect(text).toContain("Director PMO");
+    expect(text).toContain("Dirección PMO y alta gerencia");
+    // Resumen ejecutivo: semáforo, meta y comparación con septiembre.
+    expect(text).toMatch(/Estado general del portafolio: ● (VERDE|AMARILLO|ROJO)/);
+    expect(text).toContain("meta 80%");
+    expect(text).toContain("Principales riesgos");
+    expect(text).toContain("Anterior (septiembre)");
+    expect(text).toContain("≥ 80%");
+    // Estructura: cuerpo corto y el detalle en anexos, en orden.
+    const order = [
+      "1. RESUMEN EJECUTIVO",
+      "Decisión solicitada",
+      "2. RESULTADOS DEL PERIODO",
+      "Tabla 1. Indicadores del portafolio",
+      "3. RIESGOS Y HALLAZGOS",
+      "4. CONCLUSIONES Y RECOMENDACIONES",
+      "5. ANEXOS",
+      "Anexo A. Alcance",
+      "Anexo B. Proyectos por país",
+      "Anexo C. Proyectos finalizados",
+      "Anexo D. Proyectos sin finalizar",
+      "6. REFERENCIAS",
+      "7. CONTROL DE CAMBIOS",
+    ].map((t) => text.indexOf(t));
+    expect(order.every((i) => i >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    // Riesgos con responsable; la calidad de datos aparece como riesgo.
+    expect(text).toContain("Riesgo / hallazgo");
+    expect(text).toContain("Responsable");
+    expect(text).not.toContain("2. INTRODUCCIÓN Y ANTECEDENTES");
+    // El código de implementaciones.
+    expect(documentCode(report, { section: "Informe de portafolio de implementaciones" })).toBe("PMO-IMP-2026");
+  });
+
+  it("semáforo general según la meta y los vencidos", () => {
+    expect(previousPeriod("2026-11")).toEqual({ from: "2026-10", to: "2026-10" });
+    expect(previousPeriod("2026-10", "2026-12")).toEqual({ from: "2026-07", to: "2026-09" });
+    expect(previousPeriod("2026-01", "2026-02")).toEqual({ from: "2025-11", to: "2025-12" });
   });
 
   it("con un rango de meses, el periodo y los textos abarcan todo el rango", async () => {
