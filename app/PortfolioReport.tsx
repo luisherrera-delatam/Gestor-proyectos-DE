@@ -4,6 +4,9 @@ import { useEffect, useState } from "react";
 import OpenByCountryChart from "./OpenByCountryChart";
 import { GanttButton, Icon, ProgressInline, RefreshButton, SectionHeader, type AuthProps } from "./ReportBits";
 import {
+  MAX_PERIOD_MONTHS,
+  periodProblem,
+  periodWord,
   previousMonth,
   reportToPlainText,
   shortDate,
@@ -57,6 +60,7 @@ function StatusBadge({ p }: { p: ReportProject }) {
 function MonthClosureCard({ report }: { report: Report }) {
   const c = report.monthClosure;
   const mes = report.monthLabel;
+  const w = periodWord(report);
   const tone =
     c.pct == null
       ? { text: "text-dxgray dark:text-gray-400", bar: "bg-gray-400", label: "Sin programados" }
@@ -71,7 +75,7 @@ function MonthClosureCard({ report }: { report: Report }) {
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-[11px] uppercase tracking-wider text-dxgray dark:text-gray-400">
-            Cierre del mes · {mes}
+            Cierre del {w} · {mes}
           </p>
           <p className="text-lg font-semibold text-dxnavy dark:text-gray-100">
             {c.plannedClosed} de {c.planned}{" "}
@@ -81,7 +85,7 @@ function MonthClosureCard({ report }: { report: Report }) {
           </p>
           <p className="text-[11px] text-dxgray dark:text-gray-400">
             Programados: fecha de entrega en {mes}. Cerrados: finalizados a más tardar el último día
-            del mes.
+            del {w}.
           </p>
         </div>
         <div className="shrink-0 text-right">
@@ -99,13 +103,13 @@ function MonthClosureCard({ report }: { report: Report }) {
       <p className="mt-2 text-[11px] text-dxgray dark:text-gray-400">
         {report.summary.finished}{" "}
         {report.summary.finished === 1 ? "proyecto cerrado" : "proyectos cerrados"} en {mes}:{" "}
-        {closedProgrammed} programado{closedProgrammed === 1 ? "" : "s"} para el mes y{" "}
+        {closedProgrammed} programado{closedProgrammed === 1 ? "" : "s"} para el {w} y{" "}
         {c.closedUnplanned} de otros meses.
       </p>
       {c.plannedNotClosed.length > 0 && (
         <details className="mt-1.5 text-[11px]">
           <summary className="cursor-pointer text-dxnavy dark:text-dxblue">
-            Programados sin cerrar en el mes ({c.plannedNotClosed.length})
+            Programados sin cerrar en el {w} ({c.plannedNotClosed.length})
           </summary>
           <ul className="mt-1 space-y-0.5 text-dxgray dark:text-gray-400">
             {c.plannedNotClosed.map((p) => (
@@ -170,7 +174,9 @@ export default function PortfolioReport({
   refreshTick = 0,
 }: Props) {
   const [portfolio, setPortfolio] = useState(defaultPortfolioUrl);
+  /** Periodo del informe: un mes (desde = hasta) o un rango de meses. */
   const [month, setMonth] = useState("");
+  const [monthTo, setMonthTo] = useState("");
   const [report, setReport] = useState<Report | null>(null);
   const [loading, setLoading] = useState<Format | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -179,8 +185,10 @@ export default function PortfolioReport({
   // El mes por defecto depende del reloj del navegador y el portafolio guardado
   // vive en localStorage: ambos solo se pueden leer ya montados.
   useEffect(() => {
+    const prev = previousMonth();
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setMonth(previousMonth());
+    setMonth(prev);
+    setMonthTo(prev);
     try {
       const saved = window.localStorage.getItem(storageKey);
       if (saved) setPortfolio(saved);
@@ -191,6 +199,7 @@ export default function PortfolioReport({
 
   function payload(format: Format) {
     const body: Record<string, string> = { portfolio: portfolio.trim(), month, format, section: title };
+    if (monthTo && monthTo !== month) body.monthTo = monthTo;
     if (!connected && token.trim()) body.token = token.trim();
     return body;
   }
@@ -265,7 +274,23 @@ export default function PortfolioReport({
 
   const s = report?.summary;
   const nameProps = { auth: { connected, token }, onDone, onError: setError, canGantt };
-  const canRun = portfolio.trim().length > 0 && month.length > 0 && loading === null;
+  const rangeError = month && monthTo ? periodProblem(month, monthTo) : null;
+  const canRun = portfolio.trim().length > 0 && month.length > 0 && !rangeError && loading === null;
+
+  /** Atajos de periodo, contados hacia atrás desde el mes anterior. */
+  function setPreset(kind: "prev" | "quarter" | "semester" | "ytd") {
+    const to = previousMonth();
+    const [y, m] = to.split("-").map(Number);
+    const back = (n: number) => {
+      const d = new Date(Date.UTC(y, m - 1 - n, 1));
+      return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+    };
+    const from =
+      kind === "prev" ? to : kind === "quarter" ? back(2) : kind === "semester" ? back(5) : `${y}-01`;
+    setMonth(from);
+    setMonthTo(to);
+    setReport(null);
+  }
 
   // "Actualizar todo" del encabezado: vuelve a generar el informe si ya está en pantalla.
   useEffect(() => {
@@ -290,7 +315,7 @@ export default function PortfolioReport({
           />
         }
       >
-        Proyectos finalizados en el mes elegido y proyectos que siguen pendientes, de todos los
+        Proyectos finalizados en el mes o rango de meses elegido y proyectos que siguen pendientes, de todos los
         subportafolios.
       </SectionHeader>
 
@@ -311,19 +336,63 @@ export default function PortfolioReport({
           />
         </div>
         <div>
-          <label className="block text-sm font-medium text-dxnavy dark:text-gray-200 mb-1">
-            Mes
-          </label>
-          <input
-            type="month"
-            value={month}
-            onChange={(e) => {
-              setMonth(e.target.value);
-              setReport(null);
-            }}
-            className={`${inputClass} sm:w-44`}
-          />
+          <span className="block text-sm font-medium text-dxnavy dark:text-gray-200 mb-1">Periodo</span>
+          <div className="flex items-center gap-2">
+            <input
+              type="month"
+              aria-label="Desde (mes inicial)"
+              title="Desde"
+              value={month}
+              onChange={(e) => {
+                const v = e.target.value;
+                setMonth(v);
+                // Si el mes final queda antes del inicial, se iguala (un solo mes).
+                if (!monthTo || (v && monthTo < v)) setMonthTo(v);
+                setReport(null);
+              }}
+              className={`${inputClass} min-w-0 flex-1 sm:w-40 sm:flex-none`}
+            />
+            <span className="text-sm text-dxgray dark:text-gray-400">a</span>
+            <input
+              type="month"
+              aria-label="Hasta (mes final)"
+              title="Hasta"
+              value={monthTo}
+              min={month || undefined}
+              onChange={(e) => {
+                setMonthTo(e.target.value || month);
+                setReport(null);
+              }}
+              className={`${inputClass} min-w-0 flex-1 sm:w-40 sm:flex-none`}
+            />
+          </div>
         </div>
+      </div>
+      <div className="-mt-1 flex flex-wrap items-center gap-1.5 text-xs">
+        <span className="text-dxgray dark:text-gray-400">Atajos:</span>
+        {(
+          [
+            ["prev", "Mes anterior"],
+            ["quarter", "Últimos 3 meses"],
+            ["semester", "Últimos 6 meses"],
+            ["ytd", "Año en curso"],
+          ] as const
+        ).map(([k, label]) => (
+          <button
+            key={k}
+            type="button"
+            onClick={() => setPreset(k)}
+            className="rounded-full border border-gray-300 px-2.5 py-0.5 text-dxnavy hover:bg-gray-100 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-[#2e343d]"
+          >
+            {label}
+          </button>
+        ))}
+        {rangeError && <span className="text-red-600 dark:text-red-400">{rangeError}</span>}
+        {!rangeError && month && monthTo && monthTo !== month && (
+          <span className="text-dxgray dark:text-gray-400">
+            Rango de meses (máximo {MAX_PERIOD_MONTHS}).
+          </span>
+        )}
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

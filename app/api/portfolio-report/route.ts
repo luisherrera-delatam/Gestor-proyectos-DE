@@ -10,6 +10,7 @@ import {
   fetchPortfolioProjects,
   projectCountry,
   isValidMonth,
+  periodProblem,
 } from "@/lib/portfolio-report";
 import { buildPortfolioReportExcel } from "@/lib/portfolio-report-excel";
 import { buildInformeEjecutivo, informeFilename } from "@/lib/informe-ejecutivo";
@@ -20,7 +21,7 @@ export const maxDuration = 60;
 
 /**
  * POST /api/portfolio-report
- * Body: { token?, portfolio: gid | URL, month?: "YYYY-MM", format?: "json" | "xlsx" | "docx" | "discarded" }
+ * Body: { token?, portfolio: gid | URL, month?: "YYYY-MM", monthTo?: "YYYY-MM", format?: "json" | "xlsx" | "docx" | "discarded" }
  * Devuelve el informe en JSON, como Excel o como Informe ejecutivo en Word
  * (plantilla corporativa lib/templates/informe-ejecutivo.docx).
  */
@@ -29,6 +30,8 @@ export async function POST(req: NextRequest) {
     token?: string;
     portfolio?: string;
     month?: string;
+    /** Mes final para un rango de meses (opcional). */
+    monthTo?: string;
     format?: string;
     /** Nombre de la sección del gestor que pide el informe (desarrollo / implementaciones). */
     section?: string;
@@ -51,6 +54,11 @@ export async function POST(req: NextRequest) {
   if (month && !isValidMonth(month)) {
     return NextResponse.json({ error: "Mes inválido (usa AAAA-MM)." }, { status: 400 });
   }
+  const monthTo = (body.monthTo || "").trim();
+  if (monthTo) {
+    const problem = month ? periodProblem(month, monthTo) : "Elige también el mes inicial.";
+    if (problem) return NextResponse.json({ error: problem }, { status: 400 });
+  }
 
   // Sesión del gestor + permiso "view"; con control de acceso usa la conexión central de Asana.
   const access = await resolveAccess(req, body.token, "view");
@@ -70,6 +78,7 @@ export async function POST(req: NextRequest) {
       : projects;
     const report = buildPortfolioReport(name, visible, {
       month: month || undefined,
+      monthTo: monthTo || undefined,
       owner,
       subportfolios,
       gid: portfolioGid,
@@ -110,7 +119,8 @@ export async function POST(req: NextRequest) {
 
     if (body.format === "xlsx") {
       const out = new Uint8Array(await buildPortfolioReportExcel(report, { title: section }));
-      const filename = `Informe_${sanitizeFilename(report.portfolioName)}_${report.month}.xlsx`;
+      const period = report.months > 1 ? `${report.month}_a_${report.monthTo}` : report.month;
+      const filename = `Informe_${sanitizeFilename(report.portfolioName)}_${period}.xlsx`;
       const res = new NextResponse(out, {
         status: 200,
         headers: {

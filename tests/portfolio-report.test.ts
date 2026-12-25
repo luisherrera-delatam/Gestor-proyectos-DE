@@ -7,6 +7,9 @@ import {
   extractPortfolioGid,
   fetchPortfolioProjects,
   localDate,
+  monthsInRange,
+  periodLabel,
+  periodProblem,
   previousMonth,
   projectCountry,
   reportToPlainText,
@@ -408,6 +411,56 @@ describe("cierre del mes (programados vs cerrados)", () => {
     const r = buildPortfolioReport("X", PROJECTS, { now: NOW, month: "2026-08" });
     expect(r.monthClosure.planned).toBe(0);
     expect(r.monthClosure.pct).toBeNull();
+  });
+});
+
+describe("informe por rango de meses", () => {
+  const range = [
+    proj({ gid: "r1", name: "CO-26-DS-101: SEP", due_on: "2026-09-10", completed: true, completed_at: "2026-09-08T18:00:00Z" }),
+    proj({ gid: "r2", name: "CO-26-DS-102: OCT", due_on: "2026-10-31", completed: true, completed_at: "2026-10-30T18:00:00Z" }),
+    proj({ gid: "r3", name: "CO-26-DS-103: AGO", due_on: "2026-08-15", completed: true, completed_at: "2026-08-14T18:00:00Z" }),
+    // Entrega en septiembre, cerró en noviembre (fuera del periodo).
+    proj({ gid: "r4", name: "CO-26-DS-104: TARDE", due_on: "2026-09-20", completed: true, completed_at: "2026-11-02T18:00:00Z" }),
+    proj({
+      gid: "r5",
+      name: "CO-26-DS-105: DESC",
+      completed: true,
+      completed_at: "2026-09-05T18:00:00Z",
+      current_status_update: { status_type: "dropped" },
+    }),
+  ];
+
+  it("etiquetas y validación del periodo", () => {
+    expect(periodLabel("2026-10")).toBe("octubre de 2026");
+    expect(periodLabel("2026-09", "2026-10")).toBe("septiembre–octubre de 2026");
+    expect(periodLabel("2025-11", "2026-01")).toBe("noviembre de 2025–enero de 2026");
+    expect(monthsInRange("2025-11", "2026-01")).toBe(3);
+    expect(periodProblem("2026-10", "2026-09")).toMatch(/anterior/);
+    expect(periodProblem("2024-01", "2026-01")).toMatch(/24 meses/);
+    expect(periodProblem("2026-01", "2026-12")).toBeNull();
+  });
+
+  it("cuenta finalizados, descartados y cierre en todo el periodo", () => {
+    const r = buildPortfolioReport("X", range, { now: NOW, month: "2026-09", monthTo: "2026-10" });
+    expect(r.month).toBe("2026-09");
+    expect(r.monthTo).toBe("2026-10");
+    expect(r.months).toBe(2);
+    expect([r.periodStart, r.periodEnd]).toEqual(["2026-09-01", "2026-10-31"]);
+    expect(r.monthLabel).toBe("septiembre–octubre de 2026");
+    expect(r.finished.map((p) => p.gid)).toEqual(["r1", "r2"]);
+    expect(r.discarded.map((p) => p.gid)).toEqual(["r5"]);
+    // Programados en sep–oct: r1, r2, r4; cerrados dentro del periodo: r1, r2.
+    expect(r.monthClosure.planned).toBe(3);
+    expect(r.monthClosure.plannedClosed).toBe(2);
+    expect(r.monthClosure.plannedNotClosed.map((p) => p.gid)).toEqual(["r4"]);
+    expect(reportToPlainText(r)).toContain("Cierre del periodo");
+  });
+
+  it("un rango inválido se ignora y queda un solo mes", () => {
+    const r = buildPortfolioReport("X", range, { now: NOW, month: "2026-10", monthTo: "2026-08" });
+    expect(r.months).toBe(1);
+    expect(r.monthTo).toBe("2026-10");
+    expect(r.finished.map((p) => p.gid)).toEqual(["r2"]);
   });
 });
 

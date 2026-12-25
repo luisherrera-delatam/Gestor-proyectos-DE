@@ -89,7 +89,7 @@ export async function buildPortfolioReportExcel(
   addHeader(sum, 3, ["Indicador", "Cantidad"]);
   const rows: [string, number | string][] = [
     [`Programados para cerrar en ${report.monthLabel}`, report.monthClosure.planned],
-    ["   · Cerrados a fin de mes", report.monthClosure.plannedClosed],
+    [report.months > 1 ? "   · Cerrados al cierre del periodo" : "   · Cerrados a fin de mes", report.monthClosure.plannedClosed],
     ["   · % de cumplimiento", report.monthClosure.pct == null ? "—" : report.monthClosure.pct / 100],
     [`Proyectos finalizados en ${report.monthLabel}`, s.finished],
     ["   · Cerrados a tiempo", s.finishedOnTime],

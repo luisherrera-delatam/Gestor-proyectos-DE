@@ -419,6 +419,8 @@ interface Ctx {
   cut: string;
   /** "octubre" */
   mes: string;
+  /** "mes" o "periodo" (rango de meses). */
+  periodo: string;
   /** "octubre de 2026" */
   mesDe: string;
   /** "octubre 2026" */
@@ -438,7 +440,16 @@ interface Ctx {
 
 function context(r: PortfolioReport, opts: InformeOptions): Ctx {
   const [year, month] = r.month.split("-");
-  const mes = MONTHS[Number(month) - 1];
+  const [yearTo, monthTo] = (r.monthTo || r.month).split("-");
+  // Un mes: "octubre". Rango del mismo año: "octubre–diciembre". Rango entre
+  // años: "noviembre 2025–enero 2026" (ya incluye el año).
+  const isRange = (r.months ?? 1) > 1;
+  const crossYear = isRange && yearTo !== year;
+  const mes = !isRange
+    ? MONTHS[Number(month) - 1]
+    : crossYear
+      ? `${MONTHS[Number(month) - 1]} ${year}–${MONTHS[Number(monthTo) - 1]} ${yearTo}`
+      : `${MONTHS[Number(month) - 1]}–${MONTHS[Number(monthTo) - 1]}`;
   const open = r.pending;
   const overdue = open
     .filter((p) => p.overdue)
@@ -455,8 +466,9 @@ function context(r: PortfolioReport, opts: InformeOptions): Ctx {
     owner: (r.portfolioOwner || opts.elaboro || "Propietario del portafolio").trim(),
     cut: dmy(today),
     mes,
-    mesDe: `${mes} de ${year}`,
-    mesAnio: `${mes} ${year}`,
+    mesDe: crossYear ? mes : `${mes} de ${year}`,
+    mesAnio: crossYear ? mes : `${mes} ${year}`,
+    periodo: isRange ? "periodo" : "mes",
     year: today.slice(0, 4),
     finishedByCountry: [...r.finished].sort(
       (a, b) => countryOrder(a, b) || (a.completedOn ?? "").localeCompare(b.completedOn ?? "")
@@ -658,7 +670,7 @@ function indicatorRows(c: Ctx): string[][] {
           ? `Programados: entrega en ${c.mes}.${
               mc.plannedNotClosed.length
                 ? ` Sin cerrar: ${codes(mc.plannedNotClosed)}.`
-                : " Todos cerraron en el mes."
+                : ` Todos cerraron en el ${c.periodo}.`
             }${mc.closedUnplanned ? ` Además cerraron ${mc.closedUnplanned} de otros meses.` : ""}`
           : "",
       ];
@@ -923,7 +935,8 @@ export function buildDocumentXml(templateXml: string, r: PortfolioReport, opts: 
     : "Asana";
   const sourceLine = `Fuente: Asana, portafolio ${r.portfolioName}, corte al ${c.cut}.`;
   const [y, m] = r.month.split("-");
-  const lastDay = new Date(Date.UTC(Number(y), Number(m), 0)).getUTCDate();
+  const [y2, m2] = (r.monthTo || r.month).split("-");
+  const lastDay = new Date(Date.UTC(Number(y2), Number(m2), 0)).getUTCDate();
 
   // Portada
   set("coverTitle", (e) => setTexts(e, [`Informe ejecutivo – Portafolio ${r.portfolioName}`]));
@@ -935,7 +948,7 @@ export function buildDocumentXml(templateXml: string, r: PortfolioReport, opts: 
       0: [null, "Ejecutivo"],
       1: [null, `Portafolio ${r.portfolioName} (Asana)`],
       2: [null, r.portfolioOwner ? `${r.portfolioOwner}, propietario del portafolio` : "Propietario del portafolio"],
-      3: [null, `01/${m}/${y} al ${lastDay}/${m}/${y}`],
+      3: [null, `01/${m}/${y} al ${lastDay}/${m2}/${y2}`],
       4: [null, `${c.elaboro}, con el Gestor de proyectos Data Express`],
       5: [null, c.cut],
       6: [null, "00"],
@@ -1251,5 +1264,6 @@ export async function buildInformeEjecutivo(
 }
 
 export function informeFilename(r: PortfolioReport): string {
-  return `Informe_Ejecutivo_${r.portfolioName}_${r.month}`.replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, "_");
+  const period = (r.months ?? 1) > 1 ? `${r.month}_a_${r.monthTo}` : r.month;
+  return `Informe_Ejecutivo_${r.portfolioName}_${period}`.replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, "_");
 }

@@ -6,6 +6,7 @@ import {
   plainText,
   projectCode,
   splitTopLevel,
+  informeFilename,
 } from "@/lib/informe-ejecutivo";
 import { buildPortfolioReport, type PortfolioProject } from "@/lib/portfolio-report";
 
@@ -197,6 +198,16 @@ describe("buildInformeEjecutivo", () => {
     // La gráfica va después de la Tabla 3 y antes de 5.4 Indicadores.
     expect(text.indexOf("Gráfica 1.")).toBeGreaterThan(text.indexOf("Tabla 3."));
     expect(text.indexOf("Gráfica 1.")).toBeLessThan(text.indexOf("5.4 Indicadores"));
+  });
+
+  it("con un rango de meses, el periodo y los textos abarcan todo el rango", async () => {
+    const ranged = buildPortfolioReport("DEL DES 2026", PROJECTS, { now: NOW, month: "2026-09", monthTo: "2026-10" });
+    const buf = await buildInformeEjecutivo(ranged, { elaboro: "Javier Ortega" });
+    const { text, header } = await docText(buf);
+    expect(text).toContain("01/09/2026 al 31/10/2026");
+    expect(text).toContain("Finalizados fuera de septiembre–octubre");
+    expect(header).toContain("SEPTIEMBRE–OCTUBRE");
+    expect(informeFilename(ranged)).toBe("Informe_Ejecutivo_DEL_DES_2026_2026-09_a_2026-10");
   });
 
   it("funciona con un portafolio vacío", async () => {

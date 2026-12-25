@@ -1,6 +1,6 @@
 /**
  * Informe mensual de un portafolio de Asana:
- *   - proyectos finalizados en un mes (por defecto, el mes anterior), y
+ *   - proyectos finalizados en un mes o rango de meses (por defecto, el mes anterior), y
  *   - proyectos que siguen pendientes, marcando los vencidos.
  *
  * El portafolio puede contener subportafolios (p. ej. uno por país); se recorren
@@ -172,9 +172,16 @@ export interface PortfolioReport {
   portfolioOwner: string | null;
   /** Número de subportafolios recorridos. */
   subportfolios: number;
-  /** Mes del informe, "YYYY-MM". */
+  /** Mes inicial del informe, "YYYY-MM". */
   month: string;
-  /** "octubre de 2026". */
+  /** Mes final del periodo, "YYYY-MM" (igual a `month` si es un solo mes). */
+  monthTo: string;
+  /** Meses del periodo (1 = un solo mes). */
+  months: number;
+  /** Primer y último día del periodo, YYYY-MM-DD. */
+  periodStart: string;
+  periodEnd: string;
+  /** "octubre de 2026" u "octubre–diciembre de 2026". */
   monthLabel: string;
   /** Fecha de generación, YYYY-MM-DD en la zona del informe. */
   generatedOn: string;
@@ -262,6 +269,43 @@ export function isValidMonth(month: string): boolean {
 export function monthLabel(month: string): string {
   const [y, m] = month.split("-").map(Number);
   return `${MONTHS_ES[m - 1]} de ${y}`;
+}
+
+/** Máximo de meses de un periodo (rango) del informe. */
+export const MAX_PERIOD_MONTHS = 24;
+
+/** Número de meses de "from" a "to", ambos incluidos (0 si to < from). */
+export function monthsInRange(from: string, to: string): number {
+  const [y1, m1] = from.split("-").map(Number);
+  const [y2, m2] = to.split("-").map(Number);
+  const n = (y2 - y1) * 12 + (m2 - m1) + 1;
+  return n > 0 ? n : 0;
+}
+
+/**
+ * Nombre del periodo: "octubre de 2026" (un mes), "octubre–diciembre de 2026"
+ * (mismo año) o "noviembre de 2025–enero de 2026".
+ */
+export function periodLabel(from: string, to: string = from): string {
+  if (to === from) return monthLabel(from);
+  const [y1, m1] = from.split("-").map(Number);
+  const [y2, m2] = to.split("-").map(Number);
+  if (y1 === y2) return `${MONTHS_ES[m1 - 1]}–${MONTHS_ES[m2 - 1]} de ${y1}`;
+  return `${monthLabel(from)}–${monthLabel(to)}`;
+}
+
+/** "mes" o "periodo", para los textos del informe. */
+export function periodWord(r: Pick<PortfolioReport, "months">): "mes" | "periodo" {
+  return r.months > 1 ? "periodo" : "mes";
+}
+
+/** Valida un rango de meses; devuelve el problema o null. */
+export function periodProblem(from: string, to: string): string | null {
+  if (!isValidMonth(from) || !isValidMonth(to)) return "Mes inválido (usa AAAA-MM).";
+  const n = monthsInRange(from, to);
+  if (n === 0) return "El mes final no puede ser anterior al mes inicial.";
+  if (n > MAX_PERIOD_MONTHS) return `El periodo puede abarcar como máximo ${MAX_PERIOD_MONTHS} meses.`;
+  return null;
 }
 
 /** "2026-10-05" → "5 oct 2026". */
@@ -396,6 +440,8 @@ export function buildPortfolioReport(
   projects: PortfolioProject[],
   options: {
     month?: string;
+    /** Mes final para un rango de meses (por defecto, el mismo `month`). */
+    monthTo?: string;
     now?: Date;
     owner?: string | null;
     subportfolios?: number;
@@ -404,6 +450,13 @@ export function buildPortfolioReport(
 ): PortfolioReport {
   const now = options.now ?? new Date();
   const month = options.month && isValidMonth(options.month) ? options.month : previousMonth(now);
+  const monthTo =
+    options.monthTo && !periodProblem(month, options.monthTo) ? options.monthTo : month;
+  const monthCount = monthsInRange(month, monthTo);
+  const periodStart = `${month}-01`;
+  const periodEnd = monthEnd(monthTo);
+  /** ¿La fecha YYYY-MM-DD cae dentro del periodo del informe? */
+  const inPeriod = (d: string | null | undefined) => !!d && d >= periodStart && d <= periodEnd;
   const today = localDate(now);
 
   // Un mismo proyecto puede estar en varios subportafolios: se cuenta una vez.
@@ -419,12 +472,12 @@ export function buildPortfolioReport(
   for (const p of unique.values()) {
     const rp = toReportProject(p, today);
     if (rp.status === "dropped") {
-      if (rp.discardedOn?.startsWith(`${month}-`)) discarded.push(rp);
+      if (inPeriod(rp.discardedOn)) discarded.push(rp);
       else discardedOther.push(rp);
       continue;
     }
     if (rp.completedOn) {
-      if (rp.completedOn.startsWith(`${month}-`)) finished.push(rp);
+      if (inPeriod(rp.completedOn)) finished.push(rp);
       else finishedOther.push(rp);
       continue;
     }
@@ -480,11 +533,10 @@ export function buildPortfolioReport(
   for (const p of [...finished, ...finishedOther]) {
     if (p.completedOn) perDay.set(p.completedOn, (perDay.get(p.completedOn) ?? 0) + 1);
   }
-  // Cierre del mes: programados (entrega en el mes) vs cerrados a fin de mes.
-  const lastDay = monthEnd(month);
-  const plannedList = [...finished, ...finishedOther, ...pending].filter((p) =>
-    p.dueOn?.startsWith(`${month}-`)
-  );
+  // Cierre del mes (o del periodo): programados (entrega en el periodo) vs
+  // cerrados a más tardar el último día del periodo.
+  const lastDay = periodEnd;
+  const plannedList = [...finished, ...finishedOther, ...pending].filter((p) => inPeriod(p.dueOn));
   const isClosedByMonthEnd = (p: ReportProject) => !!p.completedOn && p.completedOn <= lastDay;
   const plannedClosed = plannedList.filter(isClosedByMonthEnd).length;
   const monthClosure: MonthClosure = {
@@ -494,10 +546,10 @@ export function buildPortfolioReport(
     plannedNotClosed: plannedList
       .filter((p) => !isClosedByMonthEnd(p))
       .sort((a, b) => (a.dueOn ?? "").localeCompare(b.dueOn ?? "") || a.name.localeCompare(b.name)),
-    closedUnplanned: finished.filter((p) => !p.dueOn?.startsWith(`${month}-`)).length,
+    closedUnplanned: finished.filter((p) => !inPeriod(p.dueOn)).length,
   };
 
-  const year = Number(month.slice(0, 4));
+  const year = Number(monthTo.slice(0, 4));
   const finishedAll = [...finished, ...finishedOther];
   let fCum = 0;
   let pCum = 0;
@@ -535,7 +587,11 @@ export function buildPortfolioReport(
     portfolioOwner: options.owner ?? null,
     subportfolios: options.subportfolios ?? 0,
     month,
-    monthLabel: monthLabel(month),
+    monthTo,
+    months: monthCount,
+    periodStart,
+    periodEnd,
+    monthLabel: periodLabel(month, monthTo),
     generatedOn: today,
     finished,
     pending,
@@ -580,13 +636,13 @@ export function reportToPlainText(r: PortfolioReport): string {
   lines.push(
     `Resumen: ${s.finished} finalizado(s) en ${r.monthLabel} (${s.finishedOnTime} a tiempo, ${s.finishedLate} con retraso) · ` +
       `${s.pending} pendiente(s), ${s.overdue} vencido(s), ${s.offTrack} fuera de curso` +
-      (s.discarded ? ` · ${s.discarded} descartado(s) en el mes.` : ".")
+      (s.discarded ? ` · ${s.discarded} descartado(s) en el ${periodWord(r)}.` : ".")
   );
   const mc = r.monthClosure;
   lines.push(
     mc.planned
-      ? `Cierre del mes: ${mc.plannedClosed} de ${mc.planned} proyectos programados para ${r.monthLabel} (${mc.pct}%).`
-      : `Cierre del mes: no había proyectos programados para ${r.monthLabel}.`
+      ? `Cierre del ${periodWord(r)}: ${mc.plannedClosed} de ${mc.planned} proyectos programados para ${r.monthLabel} (${mc.pct}%).`
+      : `Cierre del ${periodWord(r)}: no había proyectos programados para ${r.monthLabel}.`
   );
   lines.push("");
   lines.push(`FINALIZADOS EN ${r.monthLabel.toUpperCase()}`);
