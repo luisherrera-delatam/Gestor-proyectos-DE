@@ -277,7 +277,7 @@ describe("buildInformeEjecutivo", () => {
     expect(text).toMatch(/Estado general del portafolio: ● (VERDE|AMARILLO|ROJO)/);
     expect(text).toContain("meta 80%");
     expect(text).toContain("Principales riesgos");
-    expect(text).toContain("Anterior (septiembre)");
+    expect(text).toContain("Anterior (septiembre 2026)");
     expect(text).toContain("≥ 80%");
     // Estructura: cuerpo corto y el detalle en anexos, en orden.
     const order = [
@@ -303,6 +303,20 @@ describe("buildInformeEjecutivo", () => {
     expect(text).not.toContain("2. INTRODUCCIÓN Y ANTECEDENTES");
     // El código de implementaciones.
     expect(documentCode(report, { section: "Informe de portafolio de implementaciones" })).toBe("PMO-IMP-2026");
+  });
+
+  it("el periodo anterior se nombra con su año y sin actividad no se compara", async () => {
+    // Enero–diciembre 2026 contra enero–diciembre 2025: el portafolio no tenía
+    // actividad en 2025, así que no se muestra "0 en enero–diciembre".
+    const year = buildPortfolioReport("DEL DES 2026", PROJECTS, { now: NOW, month: "2026-01", monthTo: "2026-12" });
+    const pp = previousPeriod(year.month, year.monthTo);
+    expect(pp).toEqual({ from: "2025-01", to: "2025-12" });
+    const previous = buildPortfolioReport("DEL DES 2026", PROJECTS, { now: NOW, month: pp.from, monthTo: pp.to });
+    const { text } = await docText(await buildInformeEjecutivo(year, { previous }));
+    expect(text).not.toContain("0 en enero–diciembre");
+    expect(text).not.toContain("Anterior (enero–diciembre");
+    expect(text).toContain("Periodo anterior");
+    expect(text).toContain("Sin dato");
   });
 
   it("semáforo general según la meta y los vencidos", () => {

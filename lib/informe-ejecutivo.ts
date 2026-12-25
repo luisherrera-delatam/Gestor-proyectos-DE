@@ -502,14 +502,21 @@ interface Ctx {
   code: string;
   /** Contexto del periodo anterior, si se pudo calcular. */
   prev: Ctx | null;
-  /** Nombre corto del periodo anterior ("octubre", "julio–septiembre"). */
+  /** Periodo anterior con año ("octubre 2026", "julio–septiembre 2026"). */
   prevMes: string;
 }
 
 function context(r: PortfolioReport, opts: InformeOptions): Ctx {
   const base = baseContext(r, opts);
-  const prev = opts.previous ? baseContext(opts.previous, { ...opts, previous: null }) : null;
-  return { ...base, prev, prevMes: prev?.mes ?? "" };
+  // Sin actividad en el periodo anterior (por ejemplo, antes de que existiera
+  // el portafolio) no hay contra qué comparar: se omite la comparación.
+  const pr = opts.previous;
+  const hasPrev =
+    !!pr && (pr.summary.finished > 0 || pr.monthClosure.planned > 0 || pr.summary.discarded > 0);
+  const prev = hasPrev ? baseContext(pr!, { ...opts, previous: null }) : null;
+  // Siempre con año ("octubre 2026", "enero–diciembre 2025") para no confundir
+  // el periodo anterior con el del informe.
+  return { ...base, prev, prevMes: prev?.mesAnio ?? "" };
 }
 
 function baseContext(r: PortfolioReport, opts: InformeOptions): Ctx {
