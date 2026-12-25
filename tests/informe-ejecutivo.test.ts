@@ -178,9 +178,9 @@ describe("buildInformeEjecutivo", () => {
     }
   });
 
-  it("incluye la Gráfica 1 (nativa de Word) con los no finalizados por país", async () => {
+  it("incluye la Gráfica 3 (nativa de Word) con los no finalizados por país", async () => {
     const { zip, doc, text } = await docText(await buildInformeEjecutivo(report));
-    expect(text).toContain("Gráfica 1.");
+    expect(text).toContain("Gráfica 3.");
     expect(text).toContain("Proyectos no finalizados por país");
     // Parte de la gráfica, relación y tipo de contenido.
     const chart = await zip.file("word/charts/chart1.xml")!.async("string");
@@ -196,8 +196,39 @@ describe("buildInformeEjecutivo", () => {
     expect(labels).toContain("<c:v>México</c:v>");
     expect(labels).toContain("<c:v>Perú</c:v>");
     // La gráfica va después de la Tabla 3 y antes de 5.4 Indicadores.
-    expect(text.indexOf("Gráfica 1.")).toBeGreaterThan(text.indexOf("Tabla 3."));
-    expect(text.indexOf("Gráfica 1.")).toBeLessThan(text.indexOf("5.4 Indicadores"));
+    expect(text.indexOf("Gráfica 3.")).toBeGreaterThan(text.indexOf("Tabla 3."));
+    expect(text.indexOf("Gráfica 3.")).toBeLessThan(text.indexOf("5.4 Indicadores"));
+  });
+
+  it("incluye las Gráficas 1 y 2: proyectos por país (barras) y participación (pastel)", async () => {
+    const { zip, doc, text } = await docText(await buildInformeEjecutivo(report));
+    expect(text).toContain("Gráfica 1.");
+    expect(text).toContain("Proyectos por país y estado");
+    expect(text).toContain("Gráfica 2.");
+    expect(text).toContain("Participación de cada país en el portafolio");
+    // Van justo después de la Tabla 1 y antes de 5.2 (finalizados).
+    expect(text.indexOf("Gráfica 1.")).toBeGreaterThan(text.indexOf("Tabla 1"));
+    expect(text.indexOf("Gráfica 2.")).toBeGreaterThan(text.indexOf("Gráfica 1."));
+    expect(text.indexOf("Gráfica 2.")).toBeLessThan(text.indexOf("5.2 Proyectos finalizados"));
+    expect(doc).toContain('r:id="rIdChartPaisBarras"');
+    expect(doc).toContain('r:id="rIdChartPaisPastel"');
+
+    const bar = await zip.file("word/charts/chart2.xml")!.async("string");
+    expect(bar).toContain('<c:grouping val="stacked"/>');
+    for (const serie of ["Finalizados", "Abiertos", "Descartados"]) expect(bar).toContain(`<c:v>${serie}</c:v>`);
+    const pie = await zip.file("word/charts/chart3.xml")!.async("string");
+    expect(pie).toContain("<c:pieChart>");
+    expect(pie).toContain('<c:showPercent val="1"/>');
+    // La suma del pastel es el total del portafolio.
+    const vals = Array.from(pie.matchAll(/<c:numLit>[\s\S]*?<\/c:numLit>/g))[0][0];
+    const sum = Array.from(vals.matchAll(/<c:v>(\d+)<\/c:v>/g)).reduce((a, m) => a + Number(m[1]), 0);
+    expect(sum).toBe(report.summary.total);
+
+    const rels = await zip.file("word/_rels/document.xml.rels")!.async("string");
+    expect(rels).toContain('Target="charts/chart2.xml"');
+    expect(rels).toContain('Target="charts/chart3.xml"');
+    const ct = await zip.file("[Content_Types].xml")!.async("string");
+    expect(ct).toContain('PartName="/word/charts/chart3.xml"');
   });
 
   it("con un rango de meses, el periodo y los textos abarcan todo el rango", async () => {

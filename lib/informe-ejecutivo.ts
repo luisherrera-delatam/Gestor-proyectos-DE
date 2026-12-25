@@ -15,6 +15,8 @@ import {
   CHART_CONTENT_TYPE,
   CHART_REL_TYPE,
   buildBarChartXml,
+  buildPieChartXml,
+  buildStackedBarChartXml,
   chartHeightInches,
   chartParagraph,
   type BarDatum,
@@ -1153,14 +1155,14 @@ export function buildDocumentXml(templateXml: string, r: PortfolioReport, opts: 
   const chartData = openByCountryChart(r);
   if (chartData.length) {
     const captionEl = setTexts(els[M.openCaption[0]], [
-      "Gráfica 1.",
+      "Gráfica 3.",
       ` Proyectos no finalizados por país al ${c.cut}`,
     ]);
     const chartEl = chartParagraph(CHART_REL_ID, {
       widthIn: 6.2,
       heightIn: chartHeightInches(chartData.length),
       docPrId: 9001,
-      name: "Gráfica 1",
+      name: "Gráfica 3",
       descr: `Proyectos no finalizados por país: ${chartData.map((d) => `${d.label} ${d.value}`).join(", ")}`,
     });
     const sourceEl = setTexts(els[M.openSource[0]], [
@@ -1169,45 +1171,96 @@ export function buildDocumentXml(templateXml: string, r: PortfolioReport, opts: 
     els.splice(M.openSource[0] + 1, 0, captionEl, chartEl, sourceEl);
   }
 
+  // Gráficas 1 y 2, después de la fuente de la Tabla 1 (por país). Se insertan
+  // al final porque van antes que todo lo anterior y moverían sus índices.
+  const countries = countryTotalsChart(r);
+  if (countries.length) {
+    const caption = (n: string, t: string) => setTexts(els[M.openCaption[0]], [n, t]);
+    const barEl = chartParagraph(CHART_COUNTRY_BAR.relId, {
+      widthIn: 6.2,
+      heightIn: chartHeightInches(countries.length) + 0.45,
+      docPrId: 9002,
+      name: "Gráfica 1",
+      descr: `Proyectos por país: ${countries.map((d) => `${d.country} ${d.total}`).join(", ")}`,
+    });
+    const pieEl = chartParagraph(CHART_COUNTRY_PIE.relId, {
+      widthIn: 6.2,
+      heightIn: 3.3,
+      docPrId: 9003,
+      name: "Gráfica 2",
+      descr: `Participación por país: ${countries
+        .map((d) => `${d.country} ${pct(d.total, s.total)}`)
+        .join(", ")}`,
+    });
+    const src = setTexts(els[M.countrySource[0]], [
+      `${sourceLine} Todos los proyectos del portafolio: finalizados, abiertos y descartados.`,
+    ]);
+    els.splice(
+      M.countrySource[0] + 1,
+      0,
+      caption("Gráfica 1.", ` Proyectos por país y estado al ${c.cut}`),
+      barEl,
+      caption("Gráfica 2.", ` Participación de cada país en el portafolio (${s.total} ${plural(s.total, "proyecto", "proyectos")})`),
+      pieEl,
+      src
+    );
+  }
+
   return templateXml.slice(0, bodyStart) + els.join("") + templateXml.slice(bodyEnd);
 }
 
 const CHART_REL_ID = "rIdChartNoFinalizados";
-const CHART_PART = "word/charts/chart1.xml";
+const CHART_COUNTRY_BAR = { relId: "rIdChartPaisBarras", part: "word/charts/chart2.xml" };
+const CHART_COUNTRY_PIE = { relId: "rIdChartPaisPastel", part: "word/charts/chart3.xml" };
 
-/** Datos de la Gráfica 1: proyectos abiertos por país (solo países con abiertos). */
+/** Totales por país para las Gráficas 1 y 2, de mayor a menor. */
+export function countryTotalsChart(r: PortfolioReport): {
+  country: string;
+  total: number;
+  finished: number;
+  open: number;
+  discarded: number;
+}[] {
+  return r.byCountry
+    .filter((x) => x.total > 0)
+    .map((x) => ({
+      country: x.country,
+      total: x.total,
+      finished: x.finishedInMonth + x.finishedOther,
+      open: x.open,
+      discarded: x.discarded,
+    }))
+    .sort((a, b) => b.total - a.total || a.country.localeCompare(b.country, "es"));
+}
+
+/** Datos de la Gráfica 3: proyectos abiertos por país (solo países con abiertos). */
 export function openByCountryChart(r: PortfolioReport): BarDatum[] {
   return r.byCountry.filter((x) => x.open > 0).map((x) => ({ label: x.country, value: x.open }));
 }
 
-/** Agrega la parte de la gráfica, su relación y su tipo de contenido al paquete. */
-async function addChartPart(zip: JSZip, data: BarDatum[]) {
-  zip.file(
-    CHART_PART,
-    buildBarChartXml(data, { seriesName: "Proyectos no finalizados", color: "1A6FB4" })
-  );
+/** Agrega una gráfica: su parte, su relación y su tipo de contenido. */
+async function addChartPart(zip: JSZip, part: string, relId: string, xml: string) {
+  zip.file(part, xml);
+  const target = part.replace(/^word\//, "");
 
   const relsPath = "word/_rels/document.xml.rels";
   const rels = await zip.file(relsPath)!.async("string");
-  if (!rels.includes(CHART_REL_ID)) {
+  if (!rels.includes(`Id="${relId}"`)) {
     zip.file(
       relsPath,
       rels.replace(
         "</Relationships>",
-        `<Relationship Id="${CHART_REL_ID}" Type="${CHART_REL_TYPE}" Target="charts/chart1.xml"/></Relationships>`
+        `<Relationship Id="${relId}" Type="${CHART_REL_TYPE}" Target="${target}"/></Relationships>`
       )
     );
   }
 
   const ctPath = "[Content_Types].xml";
   const ct = await zip.file(ctPath)!.async("string");
-  if (!ct.includes("/word/charts/chart1.xml")) {
+  if (!ct.includes(`/${part}"`)) {
     zip.file(
       ctPath,
-      ct.replace(
-        "</Types>",
-        `<Override PartName="/word/charts/chart1.xml" ContentType="${CHART_CONTENT_TYPE}"/></Types>`
-      )
+      ct.replace("</Types>", `<Override PartName="/${part}" ContentType="${CHART_CONTENT_TYPE}"/></Types>`)
     );
   }
 }
@@ -1241,7 +1294,36 @@ export async function buildInformeEjecutivo(
   const doc = await zip.file(docPath)!.async("string");
   zip.file(docPath, buildDocumentXml(doc, r, opts));
   const chartData = openByCountryChart(r);
-  if (chartData.length) await addChartPart(zip, chartData);
+  if (chartData.length) {
+    await addChartPart(
+      zip,
+      "word/charts/chart1.xml",
+      CHART_REL_ID,
+      buildBarChartXml(chartData, { seriesName: "Proyectos no finalizados", color: "1A6FB4" })
+    );
+  }
+  const countries = countryTotalsChart(r);
+  if (countries.length) {
+    await addChartPart(
+      zip,
+      CHART_COUNTRY_BAR.part,
+      CHART_COUNTRY_BAR.relId,
+      buildStackedBarChartXml(
+        countries.map((d) => `${d.country} (${d.total})`),
+        [
+          { name: "Finalizados", color: "0E6BB5", values: countries.map((d) => d.finished) },
+          { name: "Abiertos", color: "1BAF7A", values: countries.map((d) => d.open) },
+          { name: "Descartados", color: "9E9E9E", values: countries.map((d) => d.discarded) },
+        ]
+      )
+    );
+    await addChartPart(
+      zip,
+      CHART_COUNTRY_PIE.part,
+      CHART_COUNTRY_PIE.relId,
+      buildPieChartXml(countries.map((d) => ({ label: d.country, value: d.total })))
+    );
+  }
 
   for (const name of Object.keys(zip.files)) {
     if (/^word\/header\d*\.xml$/.test(name)) {
