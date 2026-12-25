@@ -244,6 +244,16 @@ describe("buildInformeEjecutivo", () => {
     expect(h1).toContain("1. RESUMEN EJECUTIVO");
     const settings = await zip.file("word/settings.xml")!.async("string");
     expect(settings).toContain('<w:updateFields w:val="true"/><w:compat>');
+    // Es un campo TOC real (Word lo reconstruye con las páginas correctas) y
+    // los PAGEREF no van marcados como "dirty" (Word los pondría todos en 1).
+    expect(doc).toContain('TOC \\o "1-1" \\h \\z \\u');
+    expect(doc).not.toContain('w:dirty="true"');
+    expect((doc.match(/w:fldCharType="begin"/g) || []).length).toBe((doc.match(/w:fldCharType="end"/g) || []).length);
+    const styles = await zip.file("word/styles.xml")!.async("string");
+    expect(styles).toContain('w:styleId="TOC1"');
+    // Número inicial estimado (no "#"): el Resumen ejecutivo va en la página 3.
+    const first = doc.match(/PAGEREF _TocDX1 [\s\S]*?<w:t>(\d+)<\/w:t>/)!;
+    expect(Number(first[1])).toBe(3);
   });
 
   it("con un rango de meses, el periodo y los textos abarcan todo el rango", async () => {

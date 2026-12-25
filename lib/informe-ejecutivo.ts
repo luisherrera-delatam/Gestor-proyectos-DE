@@ -1213,12 +1213,85 @@ export function buildDocumentXml(templateXml: string, r: PortfolioReport, opts: 
 
 /** Ancho útil de la página (twips): carta 12240 − márgenes 1080 + 1080. */
 const CONTENTS_TAB_POS = 10080;
+/** Alto útil de la página (twips): 15840 − márgenes 1900 + 1000. */
+const PAGE_BODY_HEIGHT = 12940;
+
+function attr(xml: string, re: RegExp, def: number): number {
+  const m = xml.match(re);
+  return m ? Number(m[1]) : def;
+}
+
+/** Alto aproximado (twips) de un párrafo de texto con el ancho dado. */
+function paragraphHeight(p: string, width: number): number {
+  const sz = attr(p, /<w:sz w:val="(\d+)"/, 20) / 2; // puntos
+  const before = attr(p, /<w:spacing[^>]*w:before="(\d+)"/, 0);
+  const after = attr(p, /<w:spacing[^>]*w:after="(\d+)"/, 120);
+  const line = attr(p, /<w:spacing[^>]*w:line="(\d+)"/, 259) / 240;
+  const indent = attr(p, /<w:ind[^>]*w:left="(\d+)"/, 0);
+  const extent = p.match(/<wp:extent cx="\d+" cy="(\d+)"/);
+  if (extent) return Math.round(Number(extent[1]) / 635) + before + after;
+  const chars = plainText(p).length;
+  // Arial: ~0.5 em de ancho promedio por carácter.
+  const perLine = Math.max(10, Math.floor((width - indent) / (sz * 20 * 0.5)));
+  const lines = Math.max(1, Math.ceil(chars / perLine));
+  return Math.round(lines * sz * 20 * 1.2 * line) + before + after;
+}
+
+/** Alto aproximado (twips) de una tabla. */
+function tableHeight(t: string): number {
+  let h = 0;
+  for (const row of t.match(/<w:tr[\s>][\s\S]*?<\/w:tr>/g) ?? []) {
+    let rowH = 0;
+    for (const cell of row.match(/<w:tc>[\s\S]*?<\/w:tc>/g) ?? []) {
+      const w = attr(cell, /<w:tcW[^>]*w:w="(\d+)"/, 1400);
+      const mar = 220;
+      let cellH = 320;
+      for (const p of cell.match(/<w:p[\s>][\s\S]*?<\/w:p>/g) ?? []) cellH += paragraphHeight(p, w - mar);
+      rowH = Math.max(rowH, cellH);
+    }
+    h += rowH;
+  }
+  return h;
+}
 
 /**
- * Pagina la sección "Contenido": cada entrada queda como enlace a su sección,
- * con puntos guía y el número de página (campo PAGEREF a un marcador puesto
- * en el título de la sección). Word calcula los números al abrir el archivo
- * (settings.xml lleva updateFields) y LibreOffice al dibujarlo.
+ * Página estimada de cada elemento (empieza en 1). Solo sirve como valor
+ * inicial del Contenido: Word recalcula los números reales al abrir.
+ */
+export function estimatePages(els: string[]): number[] {
+  let page = 1;
+  let used = 0;
+  return els.map((e) => {
+    const isTable = e.startsWith("<w:tbl");
+    const h = isTable ? tableHeight(e) : paragraphHeight(e, CONTENTS_TAB_POS);
+    if (!isTable && used > 0 && used + h > PAGE_BODY_HEIGHT) {
+      page++;
+      used = 0;
+    }
+    const at = page;
+    used += h;
+    while (used > PAGE_BODY_HEIGHT) {
+      page++;
+      used -= PAGE_BODY_HEIGHT;
+    }
+    if (!isTable && /<w:br w:type="page"\/>/.test(e)) {
+      page++;
+      used = 0;
+    }
+    return at;
+  });
+}
+
+/**
+ * Pagina la sección "Contenido" como una tabla de contenido real de Word
+ * (campo TOC con los títulos de nivel 1). Cada entrada es un enlace a su
+ * sección, con puntos guía y el número de página (PAGEREF a un marcador en el
+ * título). Word reconstruye la tabla con las páginas correctas al abrir el
+ * archivo (settings.xml lleva updateFields) y LibreOffice la dibuja con las
+ * páginas calculadas.
+ *
+ * Nota: no se usan PAGEREF sueltos marcados como "dirty": Word los actualiza
+ * antes de paginar el documento y todos quedan en la página 1.
  */
 export function paginateContents(els: string[]): number {
   const tocAt = els.findIndex((e) => plainText(e).trim() === "Contenido");
@@ -1226,12 +1299,14 @@ export function paginateContents(els: string[]): number {
 
   // Títulos de sección (Heading1 "N. TÍTULO") → marcador por número.
   const anchors = new Map<string, string>();
+  const headingAt = new Map<string, number>();
   els.forEach((e, i) => {
     if (i <= tocAt || !e.includes('w:val="Heading1"')) return;
     const num = plainText(e).trim().match(/^(\d+)\.\s/)?.[1];
     if (!num || anchors.has(num)) return;
     const name = `_TocDX${num}`;
     anchors.set(num, name);
+    headingAt.set(num, i);
     const id = 8000 + Number(num);
     els[i] = e.replace(
       /(<w:p(?:\s[^>]*)?>(?:<w:pPr>[\s\S]*?<\/w:pPr>)?)([\s\S]*)(<\/w:p>)$/,
@@ -1239,7 +1314,10 @@ export function paginateContents(els: string[]): number {
     );
   });
 
+  const pages = estimatePages(els);
   let done = 0;
+  let first = -1;
+  let last = -1;
   for (let i = tocAt + 1; i < els.length; i++) {
     const e = els[i];
     const text = plainText(e).trim();
@@ -1250,19 +1328,32 @@ export function paginateContents(els: string[]): number {
     const rPr = e.match(/<w:rPr>[\s\S]*?<\/w:rPr>/)?.[0] ?? "";
     const pPrInner = e.match(/<w:pPr>([\s\S]*?)<\/w:pPr>/)?.[1] ?? "";
     const tabs = `<w:tabs><w:tab w:val="right" w:leader="dot" w:pos="${CONTENTS_TAB_POS}"/></w:tabs>`;
-    const pPr = `<w:pPr>${tabs}${pPrInner.replace(/<w:tabs>[\s\S]*?<\/w:tabs>/, "")}</w:pPr>`;
+    const pPr = `<w:pPr><w:pStyle w:val="TOC1"/>${tabs}${pPrInner
+      .replace(/<w:pStyle [^>]*\/>/, "")
+      .replace(/<w:tabs>[\s\S]*?<\/w:tabs>/, "")}</w:pPr>`;
     const run = (inner: string) => `<w:r>${rPr}${inner}</w:r>`;
     els[i] =
       `<w:p>${pPr}<w:hyperlink w:anchor="${anchor}" w:history="1">` +
       run(`<w:t xml:space="preserve">${escapeXml(text)}</w:t>`) +
       run("<w:tab/>") +
-      run('<w:fldChar w:fldCharType="begin" w:dirty="true"/>') +
+      run('<w:fldChar w:fldCharType="begin"/>') +
       run(`<w:instrText xml:space="preserve"> PAGEREF ${anchor} \\h </w:instrText>`) +
       run('<w:fldChar w:fldCharType="separate"/>') +
-      run('<w:t>#</w:t>') +
+      run(`<w:t>${pages[headingAt.get(num) ?? i] ?? ""}</w:t>`) +
       run('<w:fldChar w:fldCharType="end"/>') +
       `</w:hyperlink></w:p>`;
+    if (first < 0) first = i;
+    last = i;
     done++;
+  }
+  if (done) {
+    // Campo TOC alrededor de las entradas: abre en la primera, cierra en la última.
+    const tocOpen =
+      '<w:r><w:fldChar w:fldCharType="begin"/></w:r>' +
+      '<w:r><w:instrText xml:space="preserve"> TOC \\o "1-1" \\h \\z \\u </w:instrText></w:r>' +
+      '<w:r><w:fldChar w:fldCharType="separate"/></w:r>';
+    els[first] = els[first].replace("</w:pPr>", `</w:pPr>${tocOpen}`);
+    els[last] = els[last].replace(/<\/w:p>$/, '<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>');
   }
   return done;
 }
@@ -1388,6 +1479,21 @@ export async function buildInformeEjecutivo(
       const xml = await zip.file(name)!.async("string");
       zip.file(name, patchHeader(xml, r, c));
     }
+  }
+
+  // Estilo de las entradas del Contenido (Word lo usa al reconstruir la tabla).
+  const stylesPath = "word/styles.xml";
+  const styles = await zip.file(stylesPath)?.async("string");
+  if (styles && !styles.includes('w:styleId="TOC1"')) {
+    zip.file(
+      stylesPath,
+      styles.replace(
+        "</w:styles>",
+        `<w:style w:type="paragraph" w:styleId="TOC1"><w:name w:val="toc 1"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:uiPriority w:val="39"/><w:unhideWhenUsed/>` +
+          `<w:pPr><w:tabs><w:tab w:val="right" w:leader="dot" w:pos="${CONTENTS_TAB_POS}"/></w:tabs><w:spacing w:before="0" w:after="30" w:line="276" w:lineRule="auto"/><w:ind w:left="300"/></w:pPr>` +
+          `<w:rPr><w:rFonts w:ascii="Arial" w:cs="Arial" w:eastAsia="Arial" w:hAnsi="Arial"/><w:b w:val="0"/><w:caps w:val="0"/><w:color w:val="2B2B2B"/><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr></w:style></w:styles>`
+      )
+    );
   }
 
   // Que Word actualice los campos (números de página del Contenido) al abrir.
