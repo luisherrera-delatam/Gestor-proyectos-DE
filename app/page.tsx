@@ -12,6 +12,8 @@ import AccessGate, { ChangePasswordForm, type Access } from "./AccessGate";
 import UsersAdmin, { RoleBadge } from "./UsersAdmin";
 import InstallApp from "./InstallApp";
 import ClientPortal from "./ClientPortal";
+import ClosureEmailDialog from "./ClosureEmailDialog";
+import type { ClosureEmail } from "@/lib/closure-email";
 import { RefreshButton } from "./ReportBits";
 import { can } from "@/lib/roles";
 
@@ -231,6 +233,9 @@ function Home({ access }: { access: Access }) {
   const [contactoCliente, setContactoCliente] = useState("");
   const [lecciones, setLecciones] = useState("");
   const [loadingAction, setLoadingAction] = useState<Action | null>(null);
+  /** Correo de cierre generado (proyectos pequeños). */
+  const [closureEmail, setClosureEmail] = useState<ClosureEmail | null>(null);
+  const [closureLoading, setClosureLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [tokenRemembered, setTokenRemembered] = useState(false);
   const [darkMode, setDarkMode] = useState(false);
@@ -404,6 +409,27 @@ function Home({ access }: { access: Access }) {
       setError(err instanceof Error ? err.message : "Error desconocido");
     } finally {
       setPreviewLoading(false);
+    }
+  }
+
+  /** Correo de cierre (proyectos pequeños): se arma en el servidor con los datos de Asana. */
+  async function openClosureEmail() {
+    setError(null);
+    setClosureLoading(true);
+    try {
+      const res = await fetch("/api/closure-email", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(buildPayload({ contactoCliente })),
+      });
+      const data = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+      if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
+      setClosureEmail(data as ClosureEmail);
+      if (!connected && token.trim()) rememberToken(token.trim());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Error desconocido");
+    } finally {
+      setClosureLoading(false);
     }
   }
 
@@ -690,6 +716,8 @@ function Home({ access }: { access: Access }) {
         {isAdmin && showUsers && user && (
           <UsersAdmin meId={user.id} onClose={() => setShowUsers(false)} />
         )}
+
+        {closureEmail && <ClosureEmailDialog email={closureEmail} onClose={() => setClosureEmail(null)} />}
 
         {showPassword && (
           <div
@@ -1134,7 +1162,7 @@ function Home({ access }: { access: Access }) {
               <StepNumber n={3} />
               Generar documento
             </p>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <button
                 type="submit"
                 disabled={busy || !formValid || !canGenerate}
@@ -1152,6 +1180,20 @@ function Home({ access }: { access: Access }) {
               >
                 <DocIcon className="h-4 w-4 shrink-0" />
                 {loadingAction === "acta" ? "Generando..." : "Acta de Cierre"}
+              </button>
+
+              <button
+                type="button"
+                onClick={openClosureEmail}
+                disabled={busy || closureLoading || !formValid || !canGenerate}
+                title="Para proyectos pequeños: correo con lo entregado y la solicitud de conformidad"
+                className="flex items-center justify-center gap-2 bg-white dark:bg-transparent border border-dxnavy dark:border-dxblue text-dxnavy dark:text-dxblue font-medium py-2.5 rounded-md hover:bg-dxnavy hover:text-white dark:hover:bg-dxblue dark:hover:text-gray-900 transition disabled:opacity-60 disabled:cursor-not-allowed"
+              >
+                <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <rect x="3" y="5" width="18" height="14" rx="2" />
+                  <path d="m3 7 9 6 9-6" />
+                </svg>
+                {closureLoading ? "Generando..." : "Correo de cierre"}
               </button>
 
               <button
