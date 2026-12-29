@@ -7,7 +7,7 @@ import ProjectPicker from "./ProjectPicker";
 import CountryDashboard from "./CountryDashboard";
 import PortfolioReport from "./PortfolioReport";
 import DiscardedProjects from "./DiscardedProjects";
-import { DEFAULT_PORTFOLIO_URL, IMPLEMENTATIONS_PORTFOLIO_URL } from "@/lib/portfolio-report";
+import { DEFAULT_PORTFOLIO_URL, GLOBAL_2027_PORTFOLIO_URL, IMPLEMENTATIONS_PORTFOLIO_URL } from "@/lib/portfolio-report";
 import AccessGate, { ChangePasswordForm, type Access } from "./AccessGate";
 import UsersAdmin, { RoleBadge } from "./UsersAdmin";
 import InstallApp from "./InstallApp";
@@ -1220,12 +1220,26 @@ function Home({ access }: { access: Access }) {
               canGantt={canGenerate}
               refreshTick={refreshTick}
             />
+            <div className="xl:col-span-2">
+              <PortfolioReport
+                connected={connected}
+                token={token}
+                onDone={setToast}
+                title="Informe de portafolio global 2027"
+                defaultPortfolioUrl={GLOBAL_2027_PORTFOLIO_URL}
+                storageKey="asanaweb.report_portfolio_global.v1"
+                step={6}
+                canGantt={canGenerate}
+                refreshTick={refreshTick}
+                typeFilter
+              />
+            </div>
             </div>
             <DiscardedProjects
               connected={connected}
               token={token}
               onDone={setToast}
-              step={6}
+              step={7}
               canGantt={canGenerate}
               refreshTick={refreshTick}
               sources={[

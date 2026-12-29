@@ -16,6 +16,7 @@ import {
 import { buildPortfolioReportExcel } from "@/lib/portfolio-report-excel";
 import { buildInformeEjecutivo, informeFilename } from "@/lib/informe-ejecutivo";
 import { fetchCurrentUser } from "@/lib/asana";
+import { PROJECT_TYPE_LABELS, isProjectTypeCode, projectType } from "@/lib/project-types";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -33,6 +34,8 @@ export async function POST(req: NextRequest) {
     month?: string;
     /** Mes final para un rango de meses (opcional). */
     monthTo?: string;
+    /** Tipo de proyecto (IN, IE, IH, DS): el informe solo con ese tipo. */
+    type?: string;
     format?: string;
     /** Nombre de la sección del gestor que pide el informe (desarrollo / implementaciones). */
     section?: string;
@@ -55,6 +58,10 @@ export async function POST(req: NextRequest) {
   if (month && !isValidMonth(month)) {
     return NextResponse.json({ error: "Mes inválido (usa AAAA-MM)." }, { status: 400 });
   }
+  const type = (body.type || "").trim().toUpperCase();
+  if (type && !isProjectTypeCode(type)) {
+    return NextResponse.json({ error: "Tipo de proyecto inválido." }, { status: 400 });
+  }
   const monthTo = (body.monthTo || "").trim();
   if (monthTo) {
     const problem = month ? periodProblem(month, monthTo) : "Elige también el mes inicial.";
@@ -67,16 +74,21 @@ export async function POST(req: NextRequest) {
   const auth = access.auth;
 
   try {
-    const { name, owner, subportfolios, projects } = await fetchPortfolioProjects(
+    const { name: rootName, owner, subportfolios, projects } = await fetchPortfolioProjects(
       portfolioGid,
       auth.token
     );
     // Usuarios con países restringidos: el informe se arma solo con sus países
     // (pantalla, Excel, Word y descartados).
     const allowed = countryFilter(access.user);
-    const visible = allowed
+    const byCountry = allowed
       ? projects.filter((p) => allowed(projectCountry(p.name, p.parentPortfolio)))
       : projects;
+    // Filtro por tipo de proyecto (Manual 2027): código del nombre o portafolio de tipo.
+    const visible = type
+      ? byCountry.filter((p) => projectType(p.name, p.portfolioPath ?? [p.parentPortfolio]) === type)
+      : byCountry;
+    const name = type && isProjectTypeCode(type) ? `${rootName} · ${PROJECT_TYPE_LABELS[type]}` : rootName;
     const report = buildPortfolioReport(name, visible, {
       month: month || undefined,
       monthTo: monthTo || undefined,
@@ -113,7 +125,12 @@ export async function POST(req: NextRequest) {
         gid: portfolioGid,
       });
       const out = new Uint8Array(
-        await buildInformeEjecutivo(report, { elaboro: me?.name ?? null, section, previous })
+        await buildInformeEjecutivo(report, {
+          elaboro: me?.name ?? null,
+          section,
+          previous,
+          code: type ? `PMO-${type}-${(report.monthTo || report.month).slice(0, 4)}` : null,
+        })
       );
       const res = new NextResponse(out, {
         status: 200,
@@ -130,7 +147,7 @@ export async function POST(req: NextRequest) {
     if (body.format === "xlsx") {
       const out = new Uint8Array(await buildPortfolioReportExcel(report, { title: section }));
       const period = report.months > 1 ? `${report.month}_a_${report.monthTo}` : report.month;
-      const filename = `Informe_${sanitizeFilename(report.portfolioName)}_${period}.xlsx`;
+      const filename = `Informe_${sanitizeFilename(report.portfolioName.replace(/\s*·\s*/g, " "))}_${period}.xlsx`;
       const res = new NextResponse(out, {
         status: 200,
         headers: {

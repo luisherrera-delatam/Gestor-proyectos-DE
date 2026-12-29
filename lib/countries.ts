@@ -12,6 +12,9 @@ export const COUNTRY_NAMES: Record<string, string> = {
   MX: "México",
   EC: "Ecuador",
   CR: "Costa Rica",
+  HN: "Honduras",
+  // Proyectos corporativos (Manual 2027: código DL = Delatam).
+  DL: "DELATAM",
 };
 
 export const OTHER_COUNTRY = "Otros";

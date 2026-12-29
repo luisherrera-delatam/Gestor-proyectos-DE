@@ -429,6 +429,7 @@ export function documentCode(r: PortfolioReport, opts: InformeOptions = {}): str
   if (opts.code?.trim()) return opts.code.trim();
   const year = (r.monthTo || r.month).slice(0, 4);
   const hint = `${opts.section ?? ""} ${r.portfolioName}`.toUpperCase();
+  if (/GLOBAL/.test(hint)) return `PMO-GLOBAL-${year}`;
   return /IMP/.test(hint) ? `PMO-IMP-${year}` : `PMO-DS-${year}`;
 }
 
@@ -1768,5 +1769,8 @@ export async function buildInformeEjecutivo(
 
 export function informeFilename(r: PortfolioReport): string {
   const period = (r.months ?? 1) > 1 ? `${r.month}_a_${r.monthTo}` : r.month;
-  return `Informe_Ejecutivo_${r.portfolioName}_${period}`.replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, "_");
+  return `Informe_Ejecutivo_${r.portfolioName.replace(/\s*·\s*/g, " ")}_${period}`
+    .replace(/[\\/:*?"<>|]+/g, " ")
+    .replace(/[^\x20-\xFF]/g, "")
+    .replace(/\s+/g, "_");
 }

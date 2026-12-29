@@ -14,6 +14,7 @@ import {
   type PortfolioReport as Report,
   type ReportProject,
 } from "@/lib/portfolio-report";
+import { PROJECT_TYPES } from "@/lib/project-types";
 
 interface Props {
   /** Hay sesión OAuth (si no, se usa el token manual). */
@@ -34,6 +35,8 @@ interface Props {
   canGantt?: boolean;
   /** Cambia con "Actualizar todo" del encabezado. */
   refreshTick?: number;
+  /** Muestra el filtro por tipo de proyecto (portafolio global 2027). */
+  typeFilter?: boolean;
 }
 
 type Format = "json" | "xlsx" | "docx";
@@ -172,8 +175,11 @@ export default function PortfolioReport({
   step,
   canGantt = true,
   refreshTick = 0,
+  typeFilter = false,
 }: Props) {
   const [portfolio, setPortfolio] = useState(defaultPortfolioUrl);
+  /** Tipo de proyecto (IN, IE, IH, DS) o "" para todos. */
+  const [ptype, setPtype] = useState("");
   /** Periodo del informe: un mes (desde = hasta) o un rango de meses. */
   const [month, setMonth] = useState("");
   const [monthTo, setMonthTo] = useState("");
@@ -200,6 +206,7 @@ export default function PortfolioReport({
   function payload(format: Format) {
     const body: Record<string, string> = { portfolio: portfolio.trim(), month, format, section: title };
     if (monthTo && monthTo !== month) body.monthTo = monthTo;
+    if (typeFilter && ptype) body.type = ptype;
     if (!connected && token.trim()) body.token = token.trim();
     return body;
   }
@@ -315,8 +322,9 @@ export default function PortfolioReport({
           />
         }
       >
-        Proyectos finalizados en el mes o rango de meses elegido y proyectos que siguen pendientes, de todos los
-        subportafolios.
+        {typeFilter
+          ? "Portafolio DEL GLOBAL 2027 del Manual de gestión de proyectos: pega su liga y filtra por tipo (interno, externo estándar, externo híbrido o desarrollo). Toma el tipo del código del proyecto o de su portafolio."
+          : "Proyectos finalizados en el mes o rango de meses elegido y proyectos que siguen pendientes, de todos los subportafolios."}
       </SectionHeader>
 
       <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-3">
@@ -368,6 +376,29 @@ export default function PortfolioReport({
           </div>
         </div>
       </div>
+      {typeFilter && (
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          <span className="text-dxgray dark:text-gray-400">Tipo de proyecto:</span>
+          {[{ code: "", label: "Todos" }, ...PROJECT_TYPES].map((t) => (
+            <button
+              key={t.code || "all"}
+              type="button"
+              aria-pressed={ptype === t.code}
+              onClick={() => {
+                setPtype(t.code);
+                setReport(null);
+              }}
+              className={`rounded-full border px-2.5 py-0.5 transition ${
+                ptype === t.code
+                  ? "border-dxnavy bg-dxnavy text-white dark:border-dxblue dark:bg-dxblue dark:text-gray-900"
+                  : "border-gray-300 text-dxnavy hover:bg-gray-100 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-[#2e343d]"
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="-mt-1 flex flex-wrap items-center gap-1.5 text-xs">
         <span className="text-dxgray dark:text-gray-400">Atajos:</span>
         {(

@@ -9,6 +9,7 @@
  * proyectos están vencidos "hoy".
  */
 
+import { projectType, type ProjectTypeCode } from "./project-types";
 import { isProjectActive } from "./asana";
 import { detectCountry, OTHER_COUNTRY } from "./countries";
 
@@ -19,6 +20,12 @@ export const REPORT_TIME_ZONE = "America/Mexico_City";
 /** Portafolio de desarrollo del PMO (DEL DES 2026). */
 export const DEFAULT_PORTFOLIO_URL =
   "https://app.asana.com/0/portfolio/1212620077648424/1212621352596189";
+
+/**
+ * Portafolio global 2027 (DEL GLOBAL 2027, Manual de gestión de proyectos):
+ * vacío hasta que se cree en Asana; mientras, se pega la liga en la sección.
+ */
+export const GLOBAL_2027_PORTFOLIO_URL = "";
 
 /** Portafolio de implementaciones del PMO (DEL IMP 2026). */
 export const IMPLEMENTATIONS_PORTFOLIO_URL =
@@ -80,12 +87,16 @@ export interface PortfolioItemRaw {
 export interface PortfolioProject extends PortfolioItemRaw {
   /** Nombre del subportafolio que lo contiene (o del portafolio raíz). */
   parentPortfolio: string;
+  /** Portafolios desde el raíz hasta el que lo contiene (para saber su tipo). */
+  portfolioPath?: string[];
 }
 
 export interface ReportProject {
   gid: string;
   name: string;
   country: string;
+  /** Tipo de proyecto (IN, IE, IH, DS; IP en 2026) o null si no se reconoce. */
+  type: ProjectTypeCode | null;
   owner: string | null;
   dueOn: string | null;
   /** Fecha de cierre (YYYY-MM-DD en la zona del informe). Null si fue descartado. */
@@ -406,6 +417,7 @@ function toReportProject(p: PortfolioProject, today: string): ReportProject {
     gid: p.gid,
     name: p.name.trim(),
     country: projectCountry(p.name, p.parentPortfolio),
+    type: projectType(p.name, p.portfolioPath ?? [p.parentPortfolio]),
     owner: p.owner?.name ?? null,
     dueOn,
     completedOn,
@@ -777,20 +789,22 @@ export async function fetchPortfolioProjects(
 
   const projects: PortfolioProject[] = [];
   const visited = new Set<string>([portfolioGid]);
-  let frontier: { gid: string; name: string }[] = [{ gid: portfolioGid, name: rootName }];
+  let frontier: { gid: string; name: string; path: string[] }[] = [
+    { gid: portfolioGid, name: rootName, path: [rootName] },
+  ];
 
   for (let depth = 0; depth < MAX_PORTFOLIO_DEPTH && frontier.length > 0; depth++) {
     const results = await Promise.all(
       frontier.map(async (pf) => ({ pf, items: await fetchPortfolioItems(pf.gid, token) }))
     );
-    const next: { gid: string; name: string }[] = [];
+    const next: { gid: string; name: string; path: string[] }[] = [];
     for (const { pf, items } of results) {
       for (const it of items) {
         if (it.resource_type === "project") {
-          projects.push({ ...it, parentPortfolio: pf.name });
+          projects.push({ ...it, parentPortfolio: pf.name, portfolioPath: pf.path });
         } else if (it.resource_type === "portfolio" && !visited.has(it.gid)) {
           visited.add(it.gid);
-          next.push({ gid: it.gid, name: it.name });
+          next.push({ gid: it.gid, name: it.name, path: [...pf.path, it.name] });
         }
       }
     }
