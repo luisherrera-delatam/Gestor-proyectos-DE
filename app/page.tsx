@@ -846,7 +846,7 @@ function Home({ access }: { access: Access }) {
               <>
                 <CountryDashboard workspaces={workspaces} />
                 {/* Una columna por portafolio: Desarrollo y Implementaciones. */}
-                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 [&>*]:min-w-0">
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 [&>*]:min-w-0 lg:[&>*:nth-child(3)]:col-span-2">
                   {workspaces.map((w) => (
                     <ProjectPicker
                       key={w.gid}
@@ -1252,6 +1252,11 @@ function Home({ access }: { access: Access }) {
                   label: "Implementaciones",
                   defaultUrl: IMPLEMENTATIONS_PORTFOLIO_URL,
                   storageKey: "asanaweb.report_portfolio_imp.v1",
+                },
+                {
+                  label: "Global 2027",
+                  defaultUrl: GLOBAL_2027_PORTFOLIO_URL,
+                  storageKey: "asanaweb.report_portfolio_global.v1",
                 },
               ]}
             />

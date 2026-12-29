@@ -126,7 +126,12 @@ function Tile({
 }
 
 export default function CountryDashboard({ workspaces }: Props) {
-  const projects = useMemo(() => workspaces.flatMap((w) => w.projects), [workspaces]);
+  // Un proyecto de 2026 que sigue abierto puede estar también en GLOBAL 2027:
+  // se cuenta una sola vez.
+  const projects = useMemo(() => {
+    const seen = new Set<string>();
+    return workspaces.flatMap((w) => w.projects).filter((p) => !seen.has(p.gid) && !!seen.add(p.gid));
+  }, [workspaces]);
   const kpis = useMemo(() => buildCountryKpis(projects), [projects]);
   const global = useMemo(() => buildGlobalKpi(projects), [projects]);
 

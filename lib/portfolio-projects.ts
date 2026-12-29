@@ -1,7 +1,7 @@
 /**
- * Proyectos vigentes del paso 2 ("Proyecto"): solo los de los portafolios
- * DEL DES 2026 (Desarrollo) y DEL IMP 2026 (Implementaciones), incluidos sus
- * subportafolios. Cada portafolio es un grupo (una columna en la página).
+ * Proyectos vigentes del paso 2 ("Proyecto"): los de los portafolios
+ * DEL DES 2026 (Desarrollo), DEL IMP 2026 (Implementaciones) y GLOBAL 2027,
+ * incluidos sus subportafolios. Cada portafolio es un grupo en la página.
  */
 
 import {
@@ -14,6 +14,7 @@ import {
 import { detectCountry, OTHER_COUNTRY } from "./countries";
 import {
   DEFAULT_PORTFOLIO_URL,
+  GLOBAL_2027_PORTFOLIO_URL,
   IMPLEMENTATIONS_PORTFOLIO_URL,
   extractPortfolioGid,
   fetchPortfolioProjects,
@@ -31,6 +32,7 @@ export interface ProjectPortfolio {
 export const PROJECT_PORTFOLIOS: ProjectPortfolio[] = [
   { id: "des", label: "Desarrollo", url: DEFAULT_PORTFOLIO_URL },
   { id: "imp", label: "Implementaciones", url: IMPLEMENTATIONS_PORTFOLIO_URL },
+  { id: "g27", label: "Global 2027", url: GLOBAL_2027_PORTFOLIO_URL },
 ];
 
 /**

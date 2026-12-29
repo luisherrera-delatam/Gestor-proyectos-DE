@@ -22,10 +22,10 @@ export const DEFAULT_PORTFOLIO_URL =
   "https://app.asana.com/0/portfolio/1212620077648424/1212621352596189";
 
 /**
- * Portafolio global 2027 (DEL GLOBAL 2027, Manual de gestión de proyectos):
- * vacío hasta que se cree en Asana; mientras, se pega la liga en la sección.
+ * Portafolio global 2027 (Manual de gestión de proyectos): GLOBAL 2027 con
+ * DEL IN / IE / IH / DES 2027 y sus subportafolios por país.
  */
-export const GLOBAL_2027_PORTFOLIO_URL = "";
+export const GLOBAL_2027_PORTFOLIO_URL = "https://app.asana.com/0/portfolio/1221895499728586/list";
 
 /** Portafolio de implementaciones del PMO (DEL IMP 2026). */
 export const IMPLEMENTATIONS_PORTFOLIO_URL =

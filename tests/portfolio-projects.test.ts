@@ -24,10 +24,11 @@ function proj(p: Partial<PortfolioProject> & { gid: string; name: string }): Por
 }
 
 describe("proyectos del paso 2", () => {
-  it("usa solo los portafolios DEL DES 2026 y DEL IMP 2026", () => {
-    expect(PROJECT_PORTFOLIOS.map((p) => p.id)).toEqual(["des", "imp"]);
+  it("usa los portafolios DEL DES 2026, DEL IMP 2026 y GLOBAL 2027", () => {
+    expect(PROJECT_PORTFOLIOS.map((p) => p.id)).toEqual(["des", "imp", "g27"]);
     expect(PROJECT_PORTFOLIOS[0].url).toContain("1212620077648424");
     expect(PROJECT_PORTFOLIOS[1].url).toContain("1212620077648397");
+    expect(PROJECT_PORTFOLIOS[2].url).toContain("1221895499728586");
   });
 
   it("deja fuera los completados, descartados, con estatus completo y archivados", () => {
@@ -122,14 +123,19 @@ describe("fetchPortfolioProjectLists", () => {
         let m = url.match(/\/portfolios\/([\w-]+)\/items/);
         if (m) return json({ data: items[m[1]] ?? [], next_page: null });
         m = url.match(/\/portfolios\/([\w-]+)\?/);
-        if (m) return json({ data: { name: m[1] === DES ? "DEL DES 2026" : "DEL IMP 2026" } });
+        if (m) return json({ data: { name: m[1] === DES ? "DEL DES 2026" : m[1] === IMP ? "DEL IMP 2026" : "GLOBAL 2027" } });
         m = url.match(/\/projects\/(\w+)\/task_counts/);
         if (m) return json({ data: { num_tasks: 4, num_completed_tasks: 1 } });
         return json({ data: [] });
       })
     );
     const groups = await fetchPortfolioProjectLists("tok");
-    expect(groups.map((g) => g.name)).toEqual(["Desarrollo · DEL DES 2026", "Implementaciones · DEL IMP 2026"]);
+    expect(groups.map((g) => g.name)).toEqual([
+      "Desarrollo · DEL DES 2026",
+      "Implementaciones · DEL IMP 2026",
+      "Global 2027 · GLOBAL 2027",
+    ]);
+    expect(groups[2].projects).toEqual([]);
     // Vigentes y finalizados; el descartado (p4) no entra.
     expect(groups[0].projects.map((p) => [p.gid, p.finished])).toEqual([
       ["p1", false],
