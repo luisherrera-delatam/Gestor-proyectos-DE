@@ -130,7 +130,7 @@ describe("logo de Data Express", () => {
         const s = fitLogo(logo, box);
         return { cx: s.width * EMU_PER_PX, cy: s.height * EMU_PER_PX };
       };
-      // Diseño de la plantilla FO-PRY-001: logo en portada y encabezado; el pie es solo texto.
+      // Diseño de la plantilla AC-PMO-01: logo en portada y encabezado; el pie es solo texto.
       expect(sizeOf(/document\.xml$/)).toEqual(expected(ACTA_LOGO_COVER_PX));
       expect(sizeOf(/header\d*\.xml$/)).toEqual(expected(ACTA_LOGO_HEADER_PX));
 

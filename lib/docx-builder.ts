@@ -1,6 +1,6 @@
 /**
  * Acta de Cierre de Proyecto con el diseño de la plantilla corporativa
- * (FO-PRY-001, lib/templates/acta.docx). Los datos salen de Asana y del
+ * (AC-PMO-01, lib/templates/acta.docx). Los datos salen de Asana y del
  * formulario del paso 3; lo que el gestor no conoce (contrato, soporte...)
  * queda entre [corchetes] para que el líder lo complete.
  */
@@ -38,8 +38,8 @@ import { PROJECT_MANAGER_NAME, PROJECT_MANAGER_ROLE } from "./team-roles";
 
 export { sanitizeFilename };
 
-/** Código del formato (propuesto en la plantilla; confirmar con Gestión de Calidad). */
-export const ACTA_CIERRE_FORM_CODE = "FO-PRY-001";
+/** Código del formato (definido por la PMO). */
+export const ACTA_CIERRE_FORM_CODE = "AC-PMO-01";
 
 export interface BuildOptions {
   data: ProjectData;

@@ -61,7 +61,7 @@ describe("actas con la plantilla corporativa", () => {
     });
     const { zip, doc, header, footer } = await parts(buf);
     expect(header).toContain("ACTA DE CIERRE DE PROYECTO");
-    expect(header).toContain("Código: FO-PRY-001 · Versión 00");
+    expect(header).toContain("Código: AC-PMO-01 · Versión 00");
     expect(header).toContain("Proyecto: CO-26-IE-004");
     expect(header).toContain("Fecha de cierre: 28/12/2026");
     expect(header).not.toContain("{{");
@@ -95,7 +95,7 @@ describe("actas con la plantilla corporativa", () => {
     const buf = await buildActaInicio({ data: data(), sponsor: "Ing. Carlos Méndez", contactoCliente: "", cliente: "Pharmalucy", now });
     const { doc, header } = await parts(buf);
     expect(header).toContain("ACTA DE INICIO DE PROYECTO");
-    expect(header).toContain("Código: FO-PRY-002 · Versión 00");
+    expect(header).toContain("Código: AI-PMO-01 · Versión 00");
     expect(header).toContain("Fecha de inicio: 02/11/2026");
     expect(doc).toContain("ACTA DE INICIO");
     expect(doc).toContain("13. APROBACIONES");

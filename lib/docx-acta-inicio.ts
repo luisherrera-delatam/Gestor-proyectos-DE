@@ -1,6 +1,6 @@
 /**
  * Acta de Inicio de Proyecto con el diseño de la plantilla corporativa
- * (lib/templates/acta.docx, mismo formato que el Acta de Cierre FO-PRY-001).
+ * (lib/templates/acta.docx, mismo formato que el Acta de Cierre AC-PMO-01).
  *
  * Combina datos de Asana (nombre, fechas, secciones = etapas, tareas =
  * entregables, responsables = equipo) con la estructura del Acta de Inicio de
@@ -31,8 +31,8 @@ import { sanitizeFilename } from "./docx-chrome";
 import { clienteLine } from "./docx-builder";
 import { PROJECT_MANAGER_NAME, PROJECT_MANAGER_ROLE, getRoleForEmail } from "./team-roles";
 
-/** Código del formato del Acta de Inicio (propuesto; confirmar con Gestión de Calidad). */
-export const ACTA_INICIO_FORM_CODE = "FO-PRY-002";
+/** Código del formato del Acta de Inicio (definido por la PMO). */
+export const ACTA_INICIO_FORM_CODE = "AI-PMO-01";
 
 interface AssigneeWithRole {
   name: string;

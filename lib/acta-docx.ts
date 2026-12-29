@@ -387,7 +387,7 @@ export function daysBetween(a: string, b: string): number | null {
 export interface ActaDocOpts {
   title: string; // metadatos
   docTitle: string; // encabezado: "ACTA DE CIERRE DE PROYECTO"
-  formCode: string; // "FO-PRY-001"
+  formCode: string; // "AC-PMO-01"
   project: string;
   code: string;
   dateLine: string; // "Fecha de cierre: 05/01/2027"
