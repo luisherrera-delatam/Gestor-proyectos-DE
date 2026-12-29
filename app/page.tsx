@@ -231,6 +231,7 @@ function Home({ access }: { access: Access }) {
   const [projectUrl, setProjectUrl] = useState("");
   const [sponsor, setSponsor] = useState("");
   const [contactoCliente, setContactoCliente] = useState("");
+  const [cliente, setCliente] = useState("");
   const [lecciones, setLecciones] = useState("");
   const [loadingAction, setLoadingAction] = useState<Action | null>(null);
   /** Correo de cierre generado (proyectos pequeños). */
@@ -444,12 +445,12 @@ function Home({ access }: { access: Access }) {
         case "inicio":
           endpoint = "/api/generate-inicio";
           fallback = "Acta_Inicio.docx";
-          extra = { sponsor, contactoCliente };
+          extra = { sponsor, contactoCliente, cliente };
           break;
         case "acta":
           endpoint = "/api/generate";
           fallback = "Acta_Cierre.docx";
-          extra = { sponsor, contactoCliente, lecciones };
+          extra = { sponsor, contactoCliente, lecciones, cliente };
           break;
         case "gantt":
           endpoint = "/api/gantt";
@@ -458,7 +459,7 @@ function Home({ access }: { access: Access }) {
         case "zip":
           endpoint = "/api/bundle";
           fallback = "Proyecto.zip";
-          extra = { sponsor, contactoCliente, lecciones };
+          extra = { sponsor, contactoCliente, lecciones, cliente };
           break;
       }
 
@@ -1104,10 +1105,22 @@ function Home({ access }: { access: Access }) {
 
             {showExtra && (
               <div className="mt-3 space-y-4">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   <div>
                     <label className="block text-sm font-medium text-dxnavy dark:text-gray-200 mb-1">
-                      Sponsor
+                      Cliente (razón social)
+                    </label>
+                    <input
+                      type="text"
+                      value={cliente}
+                      onChange={(e) => setCliente(e.target.value)}
+                      placeholder="Opcional"
+                      className={inputClass}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-dxnavy dark:text-gray-200 mb-1">
+                      Sponsor del cliente
                     </label>
                     <input
                       type="text"

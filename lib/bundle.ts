@@ -18,6 +18,7 @@ export interface BundleOptions {
   sponsor: string;
   contactoCliente: string;
   lecciones: string;
+  cliente?: string;
 }
 
 export async function buildProjectBundle(
@@ -31,12 +32,14 @@ export async function buildProjectBundle(
       data,
       sponsor: opts.sponsor,
       contactoCliente: opts.contactoCliente,
+      cliente: opts.cliente,
     }),
     buildActaCierre({
       data,
       sponsor: opts.sponsor,
       contactoCliente: opts.contactoCliente,
       lecciones: opts.lecciones,
+      cliente: opts.cliente,
     }),
     buildGanttPdf(buildGanttDataset(data)),
   ]);

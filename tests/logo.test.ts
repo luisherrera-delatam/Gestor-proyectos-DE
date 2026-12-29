@@ -7,7 +7,7 @@ import { buildActaCierre } from "@/lib/docx-builder";
 import { buildActaInicio } from "@/lib/docx-acta-inicio";
 import { buildGanttDataset } from "@/lib/gantt-data";
 import { buildGanttPdf } from "@/lib/gantt-pdf";
-import { LOGO_COVER_PX, LOGO_FOOTER_PX, LOGO_HEADER_PX } from "@/lib/docx-chrome";
+import { ACTA_LOGO_COVER_PX, ACTA_LOGO_HEADER_PX } from "@/lib/acta-docx";
 import type { ProjectData } from "@/lib/asana";
 
 const LOGO_FILE = readFileSync(join(process.cwd(), "public", "logo_dx.png"));
@@ -113,7 +113,7 @@ describe("logo de Data Express", () => {
     ["Acta de Cierre", () => buildActaCierre({ data: makeData(), sponsor: "", contactoCliente: "", lecciones: "" })],
     ["Acta de Inicio", () => buildActaInicio({ data: makeData(), sponsor: "", contactoCliente: "" })],
   ] as const) {
-    it(`${nombre}: lleva el logo actual en portada, encabezado y pie, sin deformar`, async () => {
+    it(`${nombre}: lleva el logo actual en portada y encabezado, sin deformar`, async () => {
       const logo = getLogo()!;
       const { media, extents } = await inspectDocx(await build());
 
@@ -130,9 +130,9 @@ describe("logo de Data Express", () => {
         const s = fitLogo(logo, box);
         return { cx: s.width * EMU_PER_PX, cy: s.height * EMU_PER_PX };
       };
-      expect(sizeOf(/document\.xml$/)).toEqual(expected(LOGO_COVER_PX));
-      expect(sizeOf(/header\d*\.xml$/)).toEqual(expected(LOGO_HEADER_PX));
-      expect(sizeOf(/footer\d*\.xml$/)).toEqual(expected(LOGO_FOOTER_PX));
+      // Diseño de la plantilla FO-PRY-001: logo en portada y encabezado; el pie es solo texto.
+      expect(sizeOf(/document\.xml$/)).toEqual(expected(ACTA_LOGO_COVER_PX));
+      expect(sizeOf(/header\d*\.xml$/)).toEqual(expected(ACTA_LOGO_HEADER_PX));
 
       // La proporción dibujada coincide con la de la imagen (±2 %).
       const real = logo.width / logo.height;

@@ -1,57 +1,38 @@
 /**
- * Generador del Acta de Inicio de Proyecto.
+ * Acta de Inicio de Proyecto con el diseño de la plantilla corporativa
+ * (lib/templates/acta.docx, mismo formato que el Acta de Cierre FO-PRY-001).
  *
- * Toma el mismo "chrome" visual del Acta de Cierre (lib/docx-chrome.ts) y
- * lo combina con datos del proyecto de Asana: nombre, fechas, secciones
- * (= etapas del cronograma), tareas (= entregables) y assignees (= stakeholders).
- *
- * El resto del contenido (objetivos, supuestos, restricciones, riesgos genéricos,
- * criterios de aceptación) sigue la estructura del Acta de Inicio de referencia
- * (docs-gen/generate_acta_inicio.js), adaptable por las partes al firmar.
+ * Combina datos de Asana (nombre, fechas, secciones = etapas, tareas =
+ * entregables, responsables = equipo) con la estructura del Acta de Inicio de
+ * referencia (objetivos, supuestos, restricciones, riesgos y criterios de
+ * aceptación), adaptable por las partes al firmar.
  */
 
-import {
-  AlignmentType,
-  Document,
-  Packer,
-  Paragraph,
-  TextRun,
-  Table,
-  TableCell,
-  TableRow,
-  WidthType,
-} from "docx";
 import type { ProjectData } from "./asana";
 import {
-  C,
-  CONTENT_W,
-  FONT,
-  NUMBERING_CONFIG,
-  PARAGRAPH_STYLES,
+  ACTA_W,
+  body as bodyPara,
   bullet,
-  buildCover,
-  contentSectionProps,
-  coverSectionProps,
-  fmtDate,
-  h1,
-  h2,
+  cover,
+  fmtLong,
+  fmtShort,
+  gridTable,
+  heading,
   kvTable,
-  makeTable,
-  noBorders,
-  numItem,
-  p,
-  sanitizeFilename,
-  spacer,
-  txt,
-} from "./docx-chrome";
-import {
-  PROJECT_MANAGER_NAME,
-  PROJECT_MANAGER_ROLE,
-  getRoleForEmail,
-} from "./team-roles";
+  note,
+  numbered,
+  renderActa,
+  signaturesTable,
+  subheading,
+  todayIso,
+} from "./acta-docx";
+import { splitProjectName } from "./closure-email";
+import { sanitizeFilename } from "./docx-chrome";
+import { clienteLine } from "./docx-builder";
+import { PROJECT_MANAGER_NAME, PROJECT_MANAGER_ROLE, getRoleForEmail } from "./team-roles";
 
-const DOC_SHORT = "Acta de Inicio de Proyecto";
-const DOC_VERSION = "v1.0";
+/** Código del formato del Acta de Inicio (propuesto; confirmar con Gestión de Calidad). */
+export const ACTA_INICIO_FORM_CODE = "FO-PRY-002";
 
 interface AssigneeWithRole {
   name: string;
@@ -88,20 +69,15 @@ function uniqueAssignees(data: ProjectData): AssigneeWithRole[] {
   return Array.from(byKey.values()).sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/**
- * Construye la tabla de cronograma: una fila por sección de Asana, mostrando
- * cuántas tareas tiene y un rango de fechas estimado a partir de las fechas
- * de inicio/término de sus tareas.
- */
-function buildCronogramaTable(data: ProjectData): Table {
+function cronogramaTable(data: ProjectData): string {
   const rows: [string, string, string, string][] = data.sections
     .map((sec, idx) => {
       const dates = sec.tasks
         .flatMap((t) => [t.start_on, t.due_on])
         .filter((d): d is string => !!d)
         .sort();
-      const inicio = dates[0] ? fmtDate(dates[0]) : "—";
-      const fin = dates[dates.length - 1] ? fmtDate(dates[dates.length - 1]) : "—";
+      const inicio = dates[0] ? fmtLong(dates[0]) : "—";
+      const fin = dates[dates.length - 1] ? fmtLong(dates[dates.length - 1]) : "—";
       return [
         String(idx + 1),
         sec.name,
@@ -114,69 +90,39 @@ function buildCronogramaTable(data: ProjectData): Table {
   if (rows.length === 0) {
     rows.push(["1", "Sin secciones en el proyecto de Asana", "0", "—"]);
   }
-
-  return makeTable(
-    ["#", "Etapa", "Tareas", "Período estimado"],
-    rows,
-    [500, CONTENT_W - 500 - 1100 - 3000, 1100, 3000]
-  );
+  return gridTable(["#", "Etapa", "Tareas", "Período estimado"], [600, ACTA_W - 600 - 1100 - 3400, 1100, 3400], rows);
 }
 
-function buildEntregablesTable(data: ProjectData): Table {
-  const rows: [string, string, string, string][] = [];
-  let idx = 1;
+function entregablesTable(data: ProjectData): string {
+  const rows: string[][] = [];
   for (const sec of data.sections) {
     for (const t of sec.tasks) {
-      rows.push([
-        String(idx++),
-        t.name,
-        sec.name,
-        t.assignee?.name || "Por asignar",
-      ]);
+      rows.push([String(rows.length + 1), t.name, sec.name, t.assignee?.name || "Por asignar"]);
     }
   }
-  if (rows.length === 0) {
-    rows.push(["1", "Sin tareas registradas en Asana", "—", "—"]);
-  }
-
-  return makeTable(
-    ["#", "Entregable / Tarea", "Etapa (sección)", "Responsable"],
-    rows,
-    [500, CONTENT_W - 500 - 3000 - 2400, 3000, 2400]
-  );
+  if (rows.length === 0) rows.push(["1", "Sin tareas registradas en Asana", "—", "—"]);
+  return gridTable(["#", "Entregable / Tarea", "Etapa (sección)", "Responsable"], [600, ACTA_W - 600 - 2900 - 2500, 2900, 2500], rows);
 }
 
-function buildStakeholdersTable(data: ProjectData, sponsor: string, contacto: string): Table {
-  const ownerName = data.project.owner?.name || "[Por completar]";
+function stakeholdersTable(data: ProjectData, sponsor: string, contacto: string, cliente: string): string {
+  const ownerName = data.project.owner?.name || "[Nombre]";
   const ownerEmail = data.project.owner?.email ?? null;
   const ownerRole = ownerEmail ? getRoleForEmail(ownerEmail) : "Líder del proyecto";
-  const assignees = uniqueAssignees(data);
-
-  const rows: [string, string, string][] = [
-    ["Patrocinador (Sponsor)", sponsor || "[Por completar]", "Cliente"],
+  const org = cliente || "Cliente";
+  const rows: string[][] = [
+    ["Patrocinador (Sponsor)", sponsor || "[Nombre]", org],
     ["Líder del proyecto", ownerName, ownerRole],
     [PROJECT_MANAGER_ROLE, PROJECT_MANAGER_NAME, PROJECT_MANAGER_ROLE],
-    ["Contacto técnico del cliente", contacto || "[Por completar]", "Cliente"],
+    ["Contacto técnico del cliente", contacto || "[Nombre y correo]", org],
   ];
-
-  for (const a of assignees) {
-    // Evitar duplicar al líder del proyecto y al PM si aparecen como assignees.
-    if (a.name === ownerName) continue;
-    if (a.name === PROJECT_MANAGER_NAME) continue;
+  for (const a of uniqueAssignees(data)) {
+    if (a.name === ownerName || a.name === PROJECT_MANAGER_NAME) continue;
     rows.push(["Miembro del equipo", a.name, a.role]);
   }
-
-  return makeTable(
-    ["Rol formal", "Nombre", "Cargo / Organización"],
-    rows,
-    [3000, 3500, CONTENT_W - 3000 - 3500]
-  );
+  return gridTable(["Rol formal", "Nombre", "Cargo / Organización"], [3000, 3500, ACTA_W - 6500], rows);
 }
 
-function buildRaciTable(): Table {
-  return makeTable(
-    ["Actividad", "Cliente", "Data Express"],
-    [
+const RACI: string[][] = [
       ["Provisión del servidor y sistema operativo", "R + A", "C"],
       ["Adquisición de licencias de software base", "R + A", "C"],
       ["Gestión del certificado digital SUNAT", "R + A", "C"],
@@ -190,317 +136,228 @@ function buildRaciTable(): Table {
       ["Capacitación al equipo de operaciones", "C", "R"],
       ["Operación diaria post go-live", "R", "C"],
       ["Aceptación final del proyecto", "A", "R"],
-    ],
-    [CONTENT_W - 4500, 2250, 2250]
-  );
-}
+    ];
 
-function buildRiesgosTable(): Table {
-  return makeTable(
-    ["#", "Riesgo", "Probabilidad", "Impacto", "Mitigación"],
-    [
+const RIESGOS: string[][] = [
       ["R1", "Retraso en la provisión del servidor", "Media", "Alto", "Compromiso temprano del cliente; alertas semanales en seguimiento."],
       ["R2", "Retraso en la entrega del certificado digital SUNAT", "Media", "Alto", "Iniciar la gestión con la EC en la primera semana del proyecto."],
       ["R3", "Proxy corporativo con inspección TLS rompe WS-Security", "Baja", "Alto", "Validar política de red en kickoff; solicitar excepción para hosts del OSE."],
       ["R4", "Falta de disponibilidad del equipo técnico del cliente", "Media", "Medio", "Definir contactos primarios y suplentes; cronograma semanal de seguimiento."],
       ["R5", "Volumen real supera el cálculo estimado", "Baja", "Medio", "Plan de escalamiento documentado en Requisitos de Servidor."],
       ["R6", "Indisponibilidad del OSE durante el go-live", "Baja", "Alto", "Plan de contingencia con segundo OSE configurado."],
-    ],
-    [500, 3300, 1300, 1300, CONTENT_W - 500 - 3300 - 1300 - 1300]
-  );
-}
-
-function buildFirmasTable(data: ProjectData, sponsor: string): Table {
-  const half = CONTENT_W / 2 - 100;
-  const sign = (label: string, name: string, role: string) =>
-    new TableCell({
-      width: { size: half, type: WidthType.DXA },
-      borders: noBorders,
-      margins: { top: 200, bottom: 100, left: 100, right: 100 },
-      children: [
-        p("", { after: 400 }),
-        new Paragraph({
-          children: [
-            new TextRun({
-              text: "_______________________________",
-              font: FONT,
-              size: 20,
-            }),
-          ],
-          alignment: AlignmentType.CENTER,
-          spacing: { after: 60 },
-        }),
-        p([txt(name || "[Nombre]", { bold: true, size: 20 })], {
-          align: AlignmentType.CENTER,
-          after: 30,
-        }),
-        p([txt(role, { color: C.muted, size: 18 })], {
-          align: AlignmentType.CENTER,
-          after: 20,
-        }),
-        p([txt(label, { color: C.muted, size: 16 })], {
-          align: AlignmentType.CENTER,
-        }),
-      ],
-    });
-
-  return new Table({
-    width: { size: CONTENT_W, type: WidthType.DXA },
-    columnWidths: [half, half],
-    rows: [
-      new TableRow({
-        children: [
-          sign("Por el Cliente", sponsor, "Sponsor del proyecto"),
-          sign(
-            "Líder del Proyecto · Data Express",
-            data.project.owner?.name || "Luis Herrera",
-            "Líder del proyecto"
-          ),
-        ],
-      }),
-      new TableRow({
-        children: [
-          sign("Contacto del Cliente", "", "Contacto técnico"),
-          sign(
-            `${PROJECT_MANAGER_ROLE} · Data Express`,
-            PROJECT_MANAGER_NAME,
-            PROJECT_MANAGER_ROLE
-          ),
-        ],
-      }),
-    ],
-  });
-}
+    ];
 
 export interface BuildInicioOptions {
   data: ProjectData;
   sponsor: string;
   contactoCliente: string;
+  /** Razón social del cliente (opcional). */
+  cliente?: string;
+  now?: Date;
 }
 
-export async function buildActaInicio(
-  opts: BuildInicioOptions
-): Promise<Buffer> {
-  const { data, sponsor, contactoCliente } = opts;
+export async function buildActaInicio(opts: BuildInicioOptions): Promise<Buffer> {
+  const { data } = opts;
+  const sponsor = opts.sponsor.trim();
+  const contacto = opts.contactoCliente.trim();
+  const cliente = (opts.cliente || "").trim();
   const projectName = data.project.name || "Proyecto sin nombre";
-  const fechaInicio = fmtDate(data.project.start_on || data.project.created_at);
-  const fechaFinPlaneada = fmtDate(data.project.due_on);
-  const responsable = data.project.owner?.name || "Luis Herrera";
+  const { code } = splitProjectName(projectName);
+  const inicioIso = data.project.start_on || (data.project.created_at || "").slice(0, 10) || todayIso(opts.now);
+  const fechaInicio = fmtLong(inicioIso);
+  const fechaFin = fmtLong(data.project.due_on);
+  const lider = data.project.owner?.name || "[Nombre]";
+  const clienteTxt = cliente || "[Cliente]";
 
-  /* ============================================================
-   * Portada
-   * ============================================================ */
-  const fichaRows: [string, string][] = [
-    ["Documento", "Acta de Inicio de Proyecto (Project Charter)"],
-    ["Proyecto", projectName],
-    ["Fecha de inicio", fechaInicio],
-    ["Fecha de cierre planeada", fechaFinPlaneada],
-    ["Líder del proyecto", responsable],
-    [PROJECT_MANAGER_ROLE, PROJECT_MANAGER_NAME],
-    ["Sponsor", sponsor || "[Por completar]"],
-    ["Total de tareas planeadas", `${data.totals.tasks}`],
-    ["Total de etapas (secciones)", `${data.sections.length}`],
-    ["Versión", "1.0"],
-    ["Confidencialidad", "Uso restringido — documento contractual"],
-  ];
-
-  const coverChildren = buildCover({
-    titleLines: ["ACTA DE INICIO", "DE PROYECTO"],
-    subtitle: projectName,
-    fichaRows,
-    footerLine: "Documento contractual de arranque del proyecto",
-  });
-
-  /* ============================================================
-   * Contenido
-   * ============================================================ */
-  const body: (Paragraph | Table)[] = [];
+  const parts: string[] = [];
+  parts.push(
+    cover({
+      titleLines: ["ACTA DE INICIO", "DE PROYECTO"],
+      project: projectName,
+      ficha: [
+        ["Documento", "Acta de inicio de proyecto (Project Charter)"],
+        ["Nombre del proyecto", projectName],
+        ["Cliente", clienteLine(cliente, projectName)],
+        ["Contrato u orden de compra", "[Número]"],
+        ["Fecha de inicio", fechaInicio],
+        ["Fecha de cierre planeada", fechaFin],
+        ["Líder del proyecto", lider],
+        [PROJECT_MANAGER_ROLE, PROJECT_MANAGER_NAME],
+        ["Sponsor del cliente", sponsor || "[Nombre]"],
+        ["Tareas planeadas", `${data.totals.tasks} en ${data.sections.length} ${data.sections.length === 1 ? "etapa" : "etapas"}`],
+        ["Confidencialidad", "Uso restringido — documento contractual"],
+      ],
+      tagline: "Documento contractual de arranque del proyecto",
+    })
+  );
 
   // 1. Introducción
-  body.push(h1("1. Introducción"));
-  body.push(
-    p(
-      `El presente documento constituye el Acta de Inicio del proyecto "${projectName}". Formaliza el arranque del proyecto, identifica a las partes involucradas, define el alcance y los entregables, y deja constancia de los responsables y las restricciones del trabajo a ejecutar.`
+  parts.push(heading("1. INTRODUCCIÓN"));
+  parts.push(
+    bodyPara(
+      `El presente documento constituye el Acta de Inicio del proyecto “${projectName}”, ejecutado por Data Express Latinoamérica para ${clienteTxt}. Formaliza el arranque del proyecto, identifica a las partes involucradas, define el alcance y los entregables, y deja constancia de los responsables y las restricciones del trabajo a ejecutar.`
     )
   );
-  body.push(
-    p(
-      "Una vez firmado por las partes, este documento constituye la autorización formal para iniciar las actividades del cronograma."
-    )
+  parts.push(
+    bodyPara("Una vez firmado por las partes, este documento constituye la autorización formal para iniciar las actividades del cronograma.")
   );
-
-  body.push(h2("1.1  Propósito del documento"));
-  body.push(bullet("Formalizar el inicio del proyecto y obtener el compromiso de las partes."));
-  body.push(bullet("Establecer el alcance, los objetivos y los entregables esperados."));
-  body.push(bullet("Identificar a los responsables y su nivel de involucramiento."));
-  body.push(bullet("Documentar supuestos, restricciones y riesgos identificados al inicio del proyecto."));
-  body.push(bullet("Definir los criterios de aceptación que permitirán declarar el proyecto como exitosamente concluido."));
+  parts.push(subheading("Propósito del documento"));
+  for (const b of [
+    "Formalizar el inicio del proyecto y obtener el compromiso de las partes.",
+    "Establecer el alcance, los objetivos y los entregables esperados.",
+    "Identificar a los responsables y su nivel de involucramiento.",
+    "Documentar supuestos, restricciones y riesgos identificados al inicio del proyecto.",
+    "Definir los criterios de aceptación que permitirán declarar el proyecto como exitosamente concluido.",
+  ])
+    parts.push(bullet(b));
 
   // 2. Identificación
-  body.push(h1("2. Identificación del Proyecto"));
-  body.push(
+  parts.push(heading("2. IDENTIFICACIÓN DEL PROYECTO"));
+  parts.push(
     kvTable([
       ["Nombre del proyecto", projectName],
-      ["Modalidad", "On-premise (servidor en instalaciones del cliente)"],
+      ["Cliente", clienteLine(cliente, projectName)],
+      ["Contrato u orden de compra", "[Número y fecha]"],
       ["Fecha de inicio planeada", fechaInicio],
-      ["Fecha de cierre planeada", fechaFinPlaneada],
-      ["Patrocinador (Sponsor)", sponsor || "[Por completar]"],
-      ["Líder del proyecto", responsable],
+      ["Fecha de cierre planeada", fechaFin],
+      ["Patrocinador (Sponsor)", sponsor || "[Nombre]"],
+      ["Líder del proyecto", lider],
       [PROJECT_MANAGER_ROLE, PROJECT_MANAGER_NAME],
-      ["Contacto técnico del cliente", contactoCliente || "[Por completar]"],
-      ["Total de tareas planeadas", `${data.totals.tasks}`],
-      ["Etapas / Secciones", `${data.sections.length}`],
+      ["Contacto técnico del cliente", contacto || "[Nombre y correo]"],
+      ["Tareas planeadas", `${data.totals.tasks}`],
+      ["Etapas (secciones)", `${data.sections.length}`],
     ])
   );
 
   // 3. Justificación
-  body.push(h1("3. Justificación del Proyecto"));
-  const notas = (data.project.notes || "").trim();
-  if (notas) {
-    for (const l of notas.split(/\n+/).filter((s) => s.trim())) {
-      body.push(p(l.trim()));
-    }
-  } else {
-    body.push(
-      p(
-        "El cliente requiere desplegar la plataforma Data Express en su propia infraestructura para cumplir con las obligaciones de emisión electrónica de comprobantes ante SUNAT, manteniendo el control total sobre los datos transaccionales, certificados digitales y respaldos. La modalidad on-premise garantiza cumplimiento normativo interno y políticas corporativas de retención."
-      )
-    );
-  }
+  parts.push(heading("3. JUSTIFICACIÓN DEL PROYECTO"));
+  const notas = (data.project.notes || "").split(/\n+/).map((l) => l.trim()).filter(Boolean);
+  if (notas.length) for (const l of notas) parts.push(bodyPara(l));
+  else parts.push(bodyPara("[Motivo del proyecto y necesidad del cliente que atiende, según la propuesta o el contrato.]"));
 
   // 4. Objetivos
-  body.push(h1("4. Objetivos del Proyecto"));
-  body.push(h2("4.1  Objetivo general"));
-  body.push(
-    p(
-      `Implementar el proyecto "${projectName}" cumpliendo el alcance, cronograma y entregables definidos en el plan de trabajo de Asana, garantizando la entrega operativa y la aceptación formal por parte del cliente.`
+  parts.push(heading("4. OBJETIVOS DEL PROYECTO"));
+  parts.push(subheading("Objetivo general"));
+  parts.push(
+    bodyPara(
+      `Implementar el proyecto “${projectName}” cumpliendo el alcance, cronograma y entregables definidos en el plan de trabajo de Asana, garantizando la entrega operativa y la aceptación formal por parte del cliente.`
     )
   );
-
-  body.push(h2("4.2  Objetivos específicos"));
-  if (data.sections.length > 0) {
-    for (const sec of data.sections) {
-      body.push(bullet(`Completar la etapa "${sec.name}" con sus ${sec.tasks.length} tarea(s) asociadas.`));
+  parts.push(subheading("Objetivos específicos"));
+  const etapas = data.sections.filter((s) => s.tasks.length > 0);
+  if (etapas.length) {
+    for (const sec of etapas) {
+      parts.push(bullet(`Completar la etapa “${sec.name}” con sus ${sec.tasks.length} ${sec.tasks.length === 1 ? "tarea asociada" : "tareas asociadas"}.`));
     }
   } else {
-    body.push(
-      bullet("No se registraron etapas (secciones) en el proyecto de Asana al momento de generar este documento.")
-    );
+    parts.push(bullet("No se registraron etapas (secciones) en el proyecto de Asana al momento de generar este documento."));
   }
 
   // 5. Alcance
-  body.push(h1("5. Alcance del Proyecto"));
-  body.push(h2("5.1  Incluye"));
-  body.push(bullet("Las tareas y subtareas detalladas en el plan de trabajo de Asana, agrupadas por sección/etapa."));
-  body.push(bullet("La gestión, el seguimiento y la documentación de cada uno de los entregables listados."));
-  body.push(bullet("La capacitación al equipo de operaciones del cliente conforme al alcance contractual."));
-  body.push(bullet("La entrega de la documentación operativa asociada al proyecto."));
-
-  body.push(h2("5.2  No incluye"));
-  body.push(bullet("Modificaciones de alcance no contempladas en el plan de trabajo aprobado."));
-  body.push(bullet("Funcionalidades nuevas no definidas en el contrato comercial."));
-  body.push(bullet("Migración de datos históricos no especificada (cotizable por separado)."));
-  body.push(bullet("Soporte funcional posterior al período de acompañamiento contractual (cotizable por separado)."));
+  parts.push(heading("5. ALCANCE DEL PROYECTO"));
+  parts.push(subheading("Incluye"));
+  for (const b of [
+    "Las tareas y subtareas detalladas en el plan de trabajo de Asana, agrupadas por sección/etapa.",
+    "La gestión, el seguimiento y la documentación de cada uno de los entregables listados.",
+    "La capacitación al equipo de operaciones del cliente conforme al alcance contractual.",
+    "La entrega de la documentación operativa asociada al proyecto.",
+  ])
+    parts.push(bullet(b));
+  parts.push(subheading("No incluye"));
+  for (const b of [
+    "Modificaciones de alcance no contempladas en el plan de trabajo aprobado.",
+    "Funcionalidades nuevas no definidas en el contrato comercial.",
+    "Migración de datos históricos no especificada (cotizable por separado).",
+    "Soporte funcional posterior al período de acompañamiento contractual (cotizable por separado).",
+  ])
+    parts.push(bullet(b));
 
   // 6. Entregables
-  body.push(h1("6. Entregables del Proyecto"));
-  body.push(
-    p([
-      txt(
-        "La siguiente tabla lista los entregables del proyecto (tareas en Asana) con su etapa correspondiente y responsable asignado.",
-        { color: C.muted, size: 20 }
-      ),
-    ])
-  );
-  body.push(buildEntregablesTable(data));
-  body.push(spacer(120));
+  parts.push(heading("6. ENTREGABLES DEL PROYECTO"));
+  parts.push(entregablesTable(data));
+  parts.push(note("Entregables = tareas del plan de trabajo en Asana, con su etapa y responsable asignado."));
 
-  // 7. Stakeholders + RACI
-  body.push(h1("7. Stakeholders y Roles"));
-  body.push(h2("7.1  Equipo del proyecto"));
-  body.push(buildStakeholdersTable(data, sponsor, contactoCliente));
-  body.push(spacer(120));
-
-  body.push(h2("7.2  Matriz de responsabilidades (RACI simplificado)"));
-  body.push(p("R = Responsable de ejecutar · A = Aprueba · C = Consultado · I = Informado"));
-  body.push(buildRaciTable());
-  body.push(spacer(120));
+  // 7. Equipo y RACI
+  parts.push(heading("7. STAKEHOLDERS Y ROLES"));
+  parts.push(subheading("Equipo del proyecto"));
+  parts.push(stakeholdersTable(data, sponsor, contacto, cliente));
+  parts.push(subheading("Matriz de responsabilidades (RACI simplificado)"));
+  parts.push(gridTable(["Actividad", "Cliente", "Data Express"], [ACTA_W - 4400, 2200, 2200], RACI));
+  parts.push(note("R = Responsable de ejecutar · A = Aprueba · C = Consultado · I = Informado"));
 
   // 8. Cronograma
-  body.push(h1("8. Cronograma de Alto Nivel"));
-  body.push(
-    p(
+  parts.push(heading("8. CRONOGRAMA DE ALTO NIVEL"));
+  parts.push(
+    bodyPara(
       "El proyecto se ejecuta en las etapas listadas a continuación. El detalle de tareas, dependencias y fechas se gestiona en el tablero Asana del proyecto."
     )
   );
-  body.push(buildCronogramaTable(data));
-  body.push(spacer(120));
+  parts.push(cronogramaTable(data));
 
   // 9. Supuestos
-  body.push(h1("9. Supuestos del Proyecto"));
-  body.push(bullet("El cliente cuenta con personal técnico disponible para las actividades que le corresponden según la matriz RACI."));
-  body.push(bullet("El cliente cuenta con licencias vigentes y certificados necesarios al momento del despliegue."));
-  body.push(bullet("La conectividad de red entre el servidor y los servicios externos (OSE/SUNAT) no presenta restricciones que rompan los protocolos requeridos."));
-  body.push(bullet("El equipo de Data Express dispone de acceso al servidor (por VPN, jump host o RDP autorizado) durante toda la implementación."));
-  body.push(bullet("El volumen estimado no será superado significativamente durante el primer año de operación."));
+  parts.push(heading("9. SUPUESTOS DEL PROYECTO"));
+  for (const b of [
+    "El cliente cuenta con personal técnico disponible para las actividades que le corresponden según la matriz RACI.",
+    "El cliente cuenta con licencias vigentes y certificados necesarios al momento del despliegue.",
+    "La conectividad de red entre el servidor y los servicios externos (OSE/SUNAT) no presenta restricciones que rompan los protocolos requeridos.",
+    "El equipo de Data Express dispone de acceso al servidor (por VPN, jump host o RDP autorizado) durante toda la implementación.",
+    "El volumen estimado no será superado significativamente durante el primer año de operación.",
+  ])
+    parts.push(bullet(b));
 
   // 10. Restricciones
-  body.push(h1("10. Restricciones del Proyecto"));
-  body.push(bullet("La plataforma DX se ejecuta exclusivamente sobre .NET Framework 4.8 y SQL Server."));
-  body.push(bullet("La firma de comprobantes XML utiliza el algoritmo XMLDSIG con certificados X.509 autorizados por SUNAT."));
-  body.push(bullet("La retención de información cumple un mínimo de 10 años en base de datos, conforme a SUNAT."));
-  body.push(bullet("El cronograma se ajusta a la disponibilidad del cliente para entregar el servidor en la fecha comprometida."));
-  body.push(bullet("El acompañamiento post go-live tiene una duración fija definida contractualmente."));
+  parts.push(heading("10. RESTRICCIONES DEL PROYECTO"));
+  for (const b of [
+    "La plataforma DX se ejecuta exclusivamente sobre .NET Framework 4.8 y SQL Server.",
+    "La firma de comprobantes XML utiliza el algoritmo XMLDSIG con certificados X.509 autorizados por SUNAT.",
+    "La retención de información cumple un mínimo de 10 años en base de datos, conforme a SUNAT.",
+    "El cronograma se ajusta a la disponibilidad del cliente para entregar el servidor en la fecha comprometida.",
+    "El acompañamiento post go-live tiene una duración fija definida contractualmente.",
+  ])
+    parts.push(bullet(b));
 
   // 11. Riesgos
-  body.push(h1("11. Riesgos Identificados"));
-  body.push(buildRiesgosTable());
-  body.push(spacer(120));
+  parts.push(heading("11. RIESGOS IDENTIFICADOS"));
+  parts.push(gridTable(["#", "Riesgo", "Probabilidad", "Impacto", "Mitigación"], [600, 3000, 1500, 1100, ACTA_W - 6200], RIESGOS));
 
   // 12. Criterios de aceptación
-  body.push(h1("12. Criterios de Aceptación del Proyecto"));
-  body.push(
-    p("El proyecto se considera exitosamente concluido cuando se cumplan todos los siguientes criterios:")
-  );
-  body.push(numItem("Todas las tareas y entregables del plan de trabajo en Asana han sido completados y validados."));
-  body.push(numItem("La plataforma DX está operativa en el ambiente acordado (demo y/o productivo)."));
-  body.push(numItem("Las pruebas funcionales han sido ejecutadas con resultado satisfactorio."));
-  body.push(numItem("La capacitación al equipo de operaciones del cliente se completó conforme al alcance."));
-  body.push(numItem("La documentación operativa fue entregada y aceptada por el cliente."));
-  body.push(numItem("El acta de cierre del proyecto fue firmada por ambas partes."));
+  parts.push(heading("12. CRITERIOS DE ACEPTACIÓN DEL PROYECTO"));
+  parts.push(bodyPara("El proyecto se considera exitosamente concluido cuando se cumplan todos los siguientes criterios:"));
+  [
+    "Todas las tareas y entregables del plan de trabajo en Asana han sido completados y validados.",
+    "La plataforma DX está operativa en el ambiente acordado (demo y/o productivo).",
+    "Las pruebas funcionales han sido ejecutadas con resultado satisfactorio.",
+    "La capacitación al equipo de operaciones del cliente se completó conforme al alcance.",
+    "La documentación operativa fue entregada y aceptada por el cliente.",
+    "El acta de cierre del proyecto fue firmada por ambas partes.",
+  ].forEach((c, i) => parts.push(numbered(i + 1, c)));
 
   // 13. Aprobaciones
-  body.push(h1("13. Aprobaciones"));
-  body.push(
-    p(
-      "La firma del presente documento por parte de los representantes autorizados del cliente y de Data Express constituye la autorización formal para iniciar las actividades del proyecto descritas en este Acta de Inicio."
+  parts.push(heading("13. APROBACIONES"));
+  parts.push(
+    bodyPara(
+      "La firma del presente documento por parte de los representantes autorizados del cliente y de Data Express constituye la autorización formal para iniciar las actividades del proyecto descritas en esta Acta de Inicio.",
+      { keepNext: true }
     )
   );
-  body.push(spacer(300));
-  body.push(buildFirmasTable(data, sponsor));
+  parts.push(
+    signaturesTable([
+      { name: sponsor, role: "Sponsor del proyecto", org: `Sponsor del cliente · ${clienteTxt}` },
+      { name: data.project.owner?.name || "", role: "Líder del proyecto", org: "Líder del proyecto · Data Express" },
+      { name: contacto, role: "Contacto técnico", org: `Contacto técnico del cliente · ${clienteTxt}` },
+      { name: PROJECT_MANAGER_NAME, role: PROJECT_MANAGER_ROLE, org: `${PROJECT_MANAGER_ROLE} · Data Express` },
+    ])
+  );
 
-  /* ============================================================
-   * Documento
-   * ============================================================ */
-  const doc = new Document({
-    creator: "Data Express",
-    title: `Acta de Inicio - ${projectName}`,
-    description: "Acta de inicio generada automáticamente desde Asana",
-    styles: {
-      default: { document: { run: { font: FONT, size: 22, color: C.text } } },
-      paragraphStyles: PARAGRAPH_STYLES,
-    },
-    numbering: NUMBERING_CONFIG,
-    sections: [
-      { ...coverSectionProps(), children: coverChildren },
-      {
-        ...contentSectionProps(DOC_SHORT, DOC_VERSION),
-        children: body,
-      },
-    ],
+  return renderActa({
+    title: `Acta de inicio - ${projectName}`,
+    docTitle: "ACTA DE INICIO DE PROYECTO",
+    formCode: ACTA_INICIO_FORM_CODE,
+    project: projectName,
+    code: code || projectName,
+    dateLine: `Fecha de inicio: ${fmtShort(inicioIso)}`,
+    body: parts.join(""),
   });
-
-  return await Packer.toBuffer(doc);
 }
 
 export { sanitizeFilename };

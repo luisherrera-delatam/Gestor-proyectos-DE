@@ -14,6 +14,7 @@ export async function POST(req: NextRequest) {
     projectGid?: string;
     sponsor?: string;
     contactoCliente?: string;
+    cliente?: string;
     lecciones?: string;
   };
 
@@ -25,6 +26,7 @@ export async function POST(req: NextRequest) {
 
   const sponsor = (body.sponsor || "").trim();
   const contactoCliente = (body.contactoCliente || "").trim();
+  const cliente = (body.cliente || "").trim();
   const lecciones = (body.lecciones || "").trim();
 
   // Sesión del gestor + permiso "generate"; con control de acceso usa la conexión central de Asana.
@@ -46,7 +48,7 @@ export async function POST(req: NextRequest) {
 
   try {
     const data = await fetchProjectData(projectGid, auth.token);
-    const buffer = await buildActaCierre({ data, sponsor, contactoCliente, lecciones });
+    const buffer = await buildActaCierre({ data, sponsor, contactoCliente, lecciones, cliente });
 
     const filename = `Acta_Cierre_${sanitizeFilename(data.project.name)}.docx`;
     const out = new Uint8Array(buffer);
